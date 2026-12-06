@@ -1,0 +1,83 @@
+name: "Reusable – Integration / API Tests"
+
+on:
+  workflow_call:
+    inputs:
+      suite_label:
+        description: "Nombre descriptivo del job de integración / API"
+        required: true
+        type: string
+      summary_slug:
+        description: "Identificador corto para artefactos y resúmenes (ej. inventory-integration, booking-integration)"
+        required: true
+        type: string
+      grep_filter:
+        description: "Filtro de tags o ID de caso para --grep (ej. @TC-INT-C1, @inventory, @booking, @smoke)"
+        required: false
+        type: string
+        default: ""
+      pass_with_no_tests:
+        description: "Permitir exit 0 cuando un filtro global por ID pertenece a otra suite"
+        required: false
+        type: boolean
+        default: false
+
+jobs:
+  execute-integration:
+    name: "${{ inputs.suite_label }}"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout del repositorio
+        uses: actions/checkout@v4
+
+      - name: Preparar entorno Node.js y dependencias (sin navegador)
+        uses: ./.github/actions/setup-reserva360
+        with:
+          install-browsers: "false"
+          start-services: "false"
+
+      - name: Ejecutar pruebas de Integración / API
+        shell: bash
+        env:
+          PW_GREP: ${{ inputs.grep_filter }}
+          PASS_EMPTY: ${{ inputs.pass_with_no_tests && 'true' || 'false' }}
+        run: |
+          ARGS=("--project=integration")
+          if [ -n "$PW_GREP" ]; then
+            ARGS+=("--grep" "$PW_GREP")
+          fi
+          if [ "$PASS_EMPTY" = "true" ]; then
+            ARGS+=("--pass-with-no-tests")
+          fi
+          echo "Ejecutando: npx playwright test ${ARGS[*]}"
+          npx playwright test "${ARGS[@]}"
+
+      - name: Generar resumen de integración ($GITHUB_STEP_SUMMARY)
+        if: always()
+        shell: bash
+        env:
+          SUITE_LABEL: ${{ inputs.suite_label }}
+          SUMMARY_SLUG: ${{ inputs.summary_slug }}
+          FILTER_LABEL: "integration | grep=${{ inputs.grep_filter != '' && inputs.grep_filter || 'todos' }}"
+        run: |
+          node scripts/summarize-results.js "$SUITE_LABEL" "$SUMMARY_SLUG" "$FILTER_LABEL"
+
+      - name: Publicar reportes de integración como artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: evidence-${{ inputs.summary_slug }}
+          path: |
+            playwright-report/
+            test-results/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Publicar metadatos de resumen para consolidación
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: summary-meta-${{ inputs.summary_slug }}
+          path: artifacts/summaries/${{ inputs.summary_slug }}.json
+          if-no-files-found: ignore
+          retention-days: 7

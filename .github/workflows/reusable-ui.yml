@@ -1,0 +1,83 @@
+name: "Reusable – UI End-to-End Tests"
+
+on:
+  workflow_call:
+    inputs:
+      suite_label:
+        description: "Nombre descriptivo del job UI E2E"
+        required: true
+        type: string
+      summary_slug:
+        description: "Identificador corto para artefactos y resúmenes (ej. gateway-ui)"
+        required: true
+        type: string
+      grep_filter:
+        description: "Filtro de tags o ID de caso UI para --grep (ej. @TC-E2E-C3, @gateway, @smoke)"
+        required: false
+        type: string
+        default: ""
+      pass_with_no_tests:
+        description: "Permitir exit 0 cuando un filtro global por ID pertenece a otra suite"
+        required: false
+        type: boolean
+        default: false
+
+jobs:
+  execute-ui:
+    name: "${{ inputs.suite_label }}"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout del repositorio
+        uses: actions/checkout@v4
+
+      - name: Preparar entorno Node.js e instalar navegador Chromium
+        uses: ./.github/actions/setup-reserva360
+        with:
+          install-browsers: "true"
+          start-services: "false"
+
+      - name: Ejecutar pruebas UI End-to-End en Playwright
+        shell: bash
+        env:
+          PW_GREP: ${{ inputs.grep_filter }}
+          PASS_EMPTY: ${{ inputs.pass_with_no_tests && 'true' || 'false' }}
+        run: |
+          ARGS=("--project=ui")
+          if [ -n "$PW_GREP" ]; then
+            ARGS+=("--grep" "$PW_GREP")
+          fi
+          if [ "$PASS_EMPTY" = "true" ]; then
+            ARGS+=("--pass-with-no-tests")
+          fi
+          echo "Ejecutando: npx playwright test ${ARGS[*]}"
+          npx playwright test "${ARGS[@]}"
+
+      - name: Generar resumen de pruebas UI ($GITHUB_STEP_SUMMARY)
+        if: always()
+        shell: bash
+        env:
+          SUITE_LABEL: ${{ inputs.suite_label }}
+          SUMMARY_SLUG: ${{ inputs.summary_slug }}
+          FILTER_LABEL: "ui | grep=${{ inputs.grep_filter != '' && inputs.grep_filter || 'todos' }}"
+        run: |
+          node scripts/summarize-results.js "$SUITE_LABEL" "$SUMMARY_SLUG" "$FILTER_LABEL"
+
+      - name: Publicar reporte HTML, capturas y trazas UI como artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: evidence-${{ inputs.summary_slug }}
+          path: |
+            playwright-report/
+            test-results/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Publicar metadatos de resumen para consolidación
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: summary-meta-${{ inputs.summary_slug }}
+          path: artifacts/summaries/${{ inputs.summary_slug }}.json
+          if-no-files-found: ignore
+          retention-days: 7

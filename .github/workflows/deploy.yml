@@ -1,0 +1,198 @@
+name: "CI/CD – Validación por Servicio y Despliegue"
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      target_scope:
+        description: "Servicios / flujo a validar antes de desplegar"
+        required: true
+        type: choice
+        default: "auto-by-changes"
+        options:
+          - auto-by-changes
+          - all-services
+          - inventory
+          - booking
+          - gateway-ui
+      grep_filter:
+        description: "Filtro opcional adicional por tag (ej. @smoke, @critical, @TC-E2E-C3)"
+        required: false
+        type: string
+        default: ""
+      k6_scenario:
+        description: "Escenario de rendimiento k6 opcional bajo demanda"
+        required: true
+        type: choice
+        default: "none"
+        options:
+          - none
+          - smoke
+          - load
+      deploy_demo:
+        description: "Ejecutar etapa de despliegue a entorno demo tras superar Quality Gates"
+        required: false
+        type: boolean
+        default: true
+
+jobs:
+  detect-changes:
+    name: "Detectar servicios afectados (Path-based)"
+    runs-on: ubuntu-latest
+    outputs:
+      run_inventory: ${{ steps.filter.outputs.run_inventory }}
+      run_booking: ${{ steps.filter.outputs.run_booking }}
+      run_contracts: ${{ steps.filter.outputs.run_contracts }}
+      run_gateway_ui: ${{ steps.filter.outputs.run_gateway_ui }}
+      inventory_grep: ${{ steps.filter.outputs.inventory_grep }}
+      booking_grep: ${{ steps.filter.outputs.booking_grep }}
+      contract_grep: ${{ steps.filter.outputs.contract_grep }}
+      ui_grep: ${{ steps.filter.outputs.ui_grep }}
+      scope_reason: ${{ steps.filter.outputs.scope_reason }}
+    steps:
+      - name: Checkout con historial git
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Evaluar rutas modificadas y alcance
+        id: filter
+        shell: bash
+        env:
+          INPUT_TARGET_SCOPE: ${{ inputs.target_scope || 'auto-by-changes' }}
+          INPUT_GREP_FILTER: ${{ inputs.grep_filter || '' }}
+        run: node scripts/detect-changes.js
+
+  inventory-integration:
+    if: needs.detect-changes.outputs.run_inventory == 'true'
+    needs: [detect-changes]
+    uses: ./.github/workflows/reusable-integration.yml
+    with:
+      suite_label: "Integración / API – Servicio Inventory"
+      summary_slug: "inventory-integration"
+      grep_filter: ${{ needs.detect-changes.outputs.inventory_grep }}
+
+  booking-integration:
+    if: needs.detect-changes.outputs.run_booking == 'true'
+    needs: [detect-changes]
+    uses: ./.github/workflows/reusable-integration.yml
+    with:
+      suite_label: "Integración / API – Servicio Booking"
+      summary_slug: "booking-integration"
+      grep_filter: ${{ needs.detect-changes.outputs.booking_grep }}
+
+  service-contracts:
+    if: needs.detect-changes.outputs.run_contracts == 'true'
+    needs: [detect-changes]
+    uses: ./.github/workflows/reusable-contract.yml
+    with:
+      suite_label: "Contratos Consumidor-Proveedor (Booking <-> Inventory)"
+      summary_slug: "contracts"
+      grep_filter: ${{ needs.detect-changes.outputs.contract_grep }}
+
+  gateway-ui:
+    if: needs.detect-changes.outputs.run_gateway_ui == 'true'
+    needs: [detect-changes]
+    uses: ./.github/workflows/reusable-ui.yml
+    with:
+      suite_label: "UI End-to-End – Frontend & Gateway"
+      summary_slug: "gateway-ui"
+      grep_filter: ${{ needs.detect-changes.outputs.ui_grep }}
+
+  performance-on-demand:
+    if: ${{ inputs.k6_scenario != '' && inputs.k6_scenario != 'none' }}
+    uses: ./.github/workflows/reusable-k6.yml
+    with:
+      scenario: ${{ inputs.k6_scenario }}
+
+  quality-gates:
+    name: "Quality Gates & Resumen Consolidado"
+    if: always()
+    needs:
+      - detect-changes
+      - inventory-integration
+      - booking-integration
+      - service-contracts
+      - gateway-ui
+      - performance-on-demand
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout del repositorio
+        uses: actions/checkout@v4
+
+      - name: Descargar metadatos de ejecución por servicio y nivel
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: summary-meta-*
+          path: collected-artifacts
+
+      - name: Evaluar Quality Gates y publicar $GITHUB_STEP_SUMMARY
+        shell: bash
+        env:
+          SCOPE_REASON: ${{ needs.detect-changes.outputs.scope_reason }}
+          K6_SCENARIO: ${{ inputs.k6_scenario || 'none' }}
+          RESULT_INVENTORY: ${{ needs.inventory-integration.result }}
+          RESULT_BOOKING: ${{ needs.booking-integration.result }}
+          RESULT_CONTRACTS: ${{ needs.service-contracts.result }}
+          RESULT_GATEWAY_UI: ${{ needs.gateway-ui.result }}
+          RESULT_PERFORMANCE: ${{ needs.performance-on-demand.result }}
+        run: node scripts/render-deploy-summary.js collected-artifacts
+
+  deploy-demo:
+    name: "Despliegue a Ambiente Demo"
+    needs: [detect-changes, quality-gates]
+    if: |
+      success() &&
+      (
+        (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+        (github.event_name == 'workflow_dispatch' && inputs.deploy_demo == true)
+      )
+    runs-on: ubuntu-latest
+    environment:
+      name: demo
+    steps:
+      - name: Checkout del repositorio
+        uses: actions/checkout@v4
+
+      - name: Iniciar despliegue de demostración y verificar salud de servicios
+        uses: ./.github/actions/setup-reserva360
+        with:
+          install-browsers: "false"
+          start-services: "true"
+
+      - name: Verificación Smoke Post-Despliegue
+        shell: bash
+        run: |
+          curl -fsS http://localhost:3000/api/health
+          curl -fsS http://localhost:3000/api/inventory/rooms
+          curl -fsS http://localhost:3000/api/bookings/bookings
+
+      - name: Empaquetar artefacto de release validado
+        shell: bash
+        run: |
+          mkdir -p artifacts/release
+          tar -czf "artifacts/release/reserva360-release-${GITHUB_SHA:0:7}.tar.gz" src public package.json README.md
+
+      - name: Publicar paquete de despliegue validado
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-bundle-${{ github.sha }}
+          path: artifacts/release/
+          retention-days: 14
+
+      - name: Registrar evidencia de despliegue en $GITHUB_STEP_SUMMARY
+        shell: bash
+        run: |
+          {
+            echo "### 🚀 Despliegue completado en ambiente \`demo\`"
+            echo ""
+            echo "- **Commit:** \`${GITHUB_SHA}\`"
+            echo "- **Alcance validado previamente:** ${{ needs.detect-changes.outputs.scope_reason }}"
+            echo "- **Verificación Post-Deploy:** \`/api/health\`, \`/api/inventory/rooms\` y \`/api/bookings/bookings\` respondieron \`200 OK\`."
+          } >> "$GITHUB_STEP_SUMMARY"

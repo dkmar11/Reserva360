@@ -1,0 +1,62 @@
+name: "Setup Reserva360"
+description: "Configura Node.js, instala dependencias reproducibles, navegadores opcionales e inicia los 3 servicios verificando /health."
+
+inputs:
+  node-version:
+    description: "Versión de Node.js a utilizar"
+    required: false
+    default: "20"
+  install-browsers:
+    description: "Instalar navegador Chromium de Playwright ('true' o 'false')"
+    required: false
+    default: "false"
+  start-services:
+    description: "Levantar Inventory, Booking y Gateway en segundo plano y validar /health ('true' o 'false')"
+    required: false
+    default: "false"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Configurar Node.js ${{ inputs.node-version }}
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+
+    - name: Instalar dependencias del proyecto
+      shell: bash
+      run: |
+        if [ -f package-lock.json ]; then
+          npm ci
+        else
+          npm install
+        fi
+
+    - name: Instalar Chromium para pruebas UI en Playwright
+      if: inputs.install-browsers == 'true'
+      shell: bash
+      run: npx playwright install --with-deps chromium
+
+    - name: Iniciar servicios Reserva360 y verificar /health
+      if: inputs.start-services == 'true'
+      shell: bash
+      run: |
+        mkdir -p logs
+        nohup node src/dev.js > logs/reserva360-services.log 2>&1 &
+        echo "Esperando healthchecks de Inventory (:4001), Booking (:4002) y Gateway (:3000)..."
+        for url in "http://localhost:4001/health" "http://localhost:4002/health" "http://localhost:3000/api/health"; do
+          ready=0
+          for i in $(seq 1 30); do
+            if curl -fsS "$url" >/dev/null 2>&1; then
+              echo "OK -> $url"
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$ready" -ne 1 ]; then
+            echo "ERROR: $url no respondió a tiempo."
+            cat logs/reserva360-services.log || true
+            exit 1
+          fi
+        done

@@ -1,0 +1,46 @@
+name: "Reusable – k6 Performance"
+
+on:
+  workflow_call:
+    inputs:
+      scenario:
+        description: "Escenario k6 a ejecutar (smoke, load, stress, spike)"
+        required: true
+        type: string
+
+jobs:
+  execute-k6:
+    name: "k6 Performance (${{ inputs.scenario }})"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout del repositorio
+        uses: actions/checkout@v4
+
+      - name: Preparar entorno e iniciar servicios Reserva360
+        uses: ./.github/actions/setup-reserva360
+        with:
+          install-browsers: "false"
+          start-services: "true"
+
+      - name: Instalar Grafana k6
+        uses: grafana/setup-k6-action@v1
+
+      - name: Ejecutar escenario k6 (${{ inputs.scenario }}) y evaluar thresholds
+        shell: bash
+        env:
+          USE_EXISTING_SERVICES: "true"
+          BASE_URL: "http://localhost:3000"
+          SCENARIO: ${{ inputs.scenario }}
+        run: |
+          node scripts/run-k6.js "$SCENARIO"
+
+      - name: Publicar resultados y resumen k6 como artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: summary-meta-k6-${{ inputs.scenario }}
+          path: |
+            artifacts/k6/
+            logs/
+          if-no-files-found: ignore
+          retention-days: 14

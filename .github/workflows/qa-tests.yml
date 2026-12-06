@@ -1,0 +1,66 @@
+name: "QA – Ejecución Granular de Pruebas"
+
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: "Suite funcional a ejecutar"
+        required: true
+        type: choice
+        default: "all"
+        options:
+          - all
+          - integration
+          - contract
+          - ui
+          - none
+      grep_tag:
+        description: "Filtro por tag o ID de caso (ej. @TC-INT-C1, @TC-CTR-C2, @TC-E2E-C3, @booking, @smoke). Vacío = todos"
+        required: false
+        type: string
+        default: ""
+      k6_scenario:
+        description: "Prueba de rendimiento k6 (opcional, solo bajo demanda)"
+        required: true
+        type: choice
+        default: "none"
+        options:
+          - none
+          - smoke
+          - load
+          - stress
+          - spike
+
+jobs:
+  qa-integration:
+    if: ${{ inputs.suite == 'all' || inputs.suite == 'integration' }}
+    uses: ./.github/workflows/reusable-integration.yml
+    with:
+      suite_label: "QA – Integración / API"
+      summary_slug: "qa-integration"
+      grep_filter: ${{ inputs.grep_tag }}
+      pass_with_no_tests: ${{ inputs.suite == 'all' && inputs.grep_tag != '' }}
+
+  qa-contract:
+    if: ${{ inputs.suite == 'all' || inputs.suite == 'contract' }}
+    uses: ./.github/workflows/reusable-contract.yml
+    with:
+      suite_label: "QA – Contratos (Pact)"
+      summary_slug: "qa-contract"
+      grep_filter: ${{ inputs.grep_tag }}
+      pass_with_no_tests: ${{ inputs.suite == 'all' && inputs.grep_tag != '' }}
+
+  qa-ui:
+    if: ${{ inputs.suite == 'all' || inputs.suite == 'ui' }}
+    uses: ./.github/workflows/reusable-ui.yml
+    with:
+      suite_label: "QA – UI End-to-End"
+      summary_slug: "qa-ui"
+      grep_filter: ${{ inputs.grep_tag }}
+      pass_with_no_tests: ${{ inputs.suite == 'all' && inputs.grep_tag != '' }}
+
+  qa-performance:
+    if: ${{ inputs.k6_scenario != 'none' }}
+    uses: ./.github/workflows/reusable-k6.yml
+    with:
+      scenario: ${{ inputs.k6_scenario }}
