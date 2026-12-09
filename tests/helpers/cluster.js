@@ -322,6 +322,107 @@ async function startResettableInventoryProxy() {
   };
 }
 
+/**
+ * Proxy HTTP con inyección de fallos controlada ("pass", "500", "down")
+ * para pruebas de resiliencia y recuperación ante fallos transitorios de upstream.
+ */
+async function startFaultInjectableProxy(targetUrl) {
+  let mode = "pass";
+  const sockets = new Set();
+
+  const server = http.createServer(async (req, res) => {
+    if (mode === "down") {
+      res.destroy();
+      return;
+    }
+
+    if (mode === "500") {
+      res.writeHead(500, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          error: {
+            code: "INVENTORY_INTERNAL_ERROR",
+            message: "Fallo transitorio simulado"
+          }
+        })
+      );
+      return;
+    }
+
+    try {
+      const chunks = [];
+      for await (const chunk of req) {
+        chunks.push(chunk);
+      }
+      const bodyBuffer = Buffer.concat(chunks);
+
+      const hopByHopHeaders = new Set([
+        "host",
+        "connection",
+        "keep-alive",
+        "transfer-encoding",
+        "content-length",
+        "te",
+        "trailer",
+        "upgrade"
+      ]);
+      const headers = {};
+      for (const [key, value] of Object.entries(req.headers)) {
+        if (!hopByHopHeaders.has(key.toLowerCase()) && value !== undefined) {
+          headers[key] = value;
+        }
+      }
+
+      const fetchOptions = {
+        method: req.method,
+        headers
+      };
+      if (!["GET", "HEAD"].includes(req.method) && bodyBuffer.length > 0) {
+        fetchOptions.body = bodyBuffer;
+      }
+
+      const upstream = await fetch(`${targetUrl}${req.url}`, fetchOptions);
+      const responseText = await upstream.text();
+      res.writeHead(upstream.status, {
+        "Content-Type": upstream.headers.get("content-type") || "application/json"
+      });
+      res.end(responseText);
+    } catch (err) {
+      res.writeHead(502, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: { code: "PROXY_ERROR", message: err.message } }));
+    }
+  });
+
+  server.on("connection", socket => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+  });
+
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+
+  const { port } = server.address();
+  return {
+    port,
+    url: `http://127.0.0.1:${port}`,
+    setMode: nextMode => {
+      if (!["pass", "500", "down"].includes(nextMode)) {
+        throw new Error(`Modo de proxy inválido: ${nextMode}`);
+      }
+      mode = nextMode;
+    },
+    stop: () =>
+      new Promise(resolve => {
+        for (const socket of sockets) {
+          socket.destroy();
+        }
+        server.close(() => resolve());
+      })
+  };
+}
+
 module.exports = {
   getFreePort,
   startInventory,
@@ -330,5 +431,6 @@ module.exports = {
   startBookingAndInventory,
   startFullStack,
   startSpyServer,
-  startResettableInventoryProxy
+  startResettableInventoryProxy,
+  startFaultInjectableProxy
 };

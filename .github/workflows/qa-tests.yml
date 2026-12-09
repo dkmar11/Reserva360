@@ -1,5 +1,8 @@
 name: "QA – Ejecución Granular de Pruebas"
 
+permissions:
+  contents: read
+
 on:
   workflow_dispatch:
     inputs:

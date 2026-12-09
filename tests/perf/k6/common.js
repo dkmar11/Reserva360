@@ -131,22 +131,36 @@ function fmt(value, decimals = 2) {
     : "N/A";
 }
 
+function thresholdBadge(metricObj) {
+  const entries = Object.values(metricObj?.thresholds || {});
+  if (entries.length === 0) return "Informativo";
+  return entries.every(t => t.ok) ? "✅ PASS" : "❌ FAIL";
+}
+
+export const DEFAULT_THRESHOLD_TARGETS = {
+  failedPct: "< 1.00%",
+  readP95: "< 800 ms",
+  bookingP95: "< 1500 ms",
+  checksPct: "> 99.00%"
+};
+
 /**
  * Construye archivos de resumen (JSON + Markdown + salida estándar) sin dependencias externas de red.
  */
-export function buildSummary(scenarioName, data) {
+export function buildSummary(scenarioName, data, thresholdTargets = DEFAULT_THRESHOLD_TARGETS) {
   const m = data.metrics || {};
   const totalReqs = m.http_reqs?.values?.count ?? 0;
   const reqRate = m.http_reqs?.values?.rate ?? 0;
   const failedRate = (m.http_req_failed?.values?.rate ?? 0) * 100;
   const checksRate = (m.checks?.values?.rate ?? 0) * 100;
+  const overallP90 = m.http_req_duration?.values?.["p(90)"];
   const overallP95 = m.http_req_duration?.values?.["p(95)"];
-  const readP95 =
-    m["http_req_duration{type:read}"]?.values?.["p(95)"] ??
-    m.read_req_duration?.values?.["p(95)"];
-  const bookingP95 =
-    m["http_req_duration{type:booking}"]?.values?.["p(95)"] ??
-    m.booking_req_duration?.values?.["p(95)"];
+  const readMetric = m["http_req_duration{type:read}"] || m.read_req_duration;
+  const bookingMetric = m["http_req_duration{type:booking}"] || m.booking_req_duration;
+  const readP90 = readMetric?.values?.["p(90)"];
+  const readP95 = readMetric?.values?.["p(95)"];
+  const bookingP90 = bookingMetric?.values?.["p(90)"];
+  const bookingP95 = bookingMetric?.values?.["p(95)"];
   const confirmed = m.bookings_confirmed_201?.values?.count ?? 0;
   const conflicts = m.bookings_conflict_409?.values?.count ?? 0;
   const unexpected = m.bookings_unexpected_error?.values?.count ?? 0;
@@ -154,15 +168,15 @@ export function buildSummary(scenarioName, data) {
   const markdown = [
     `### Resumen k6 – Escenario \`${scenarioName}\``,
     "",
-    "| Métrica | Valor observado | Umbral referencia |",
-    "| :--- | :---: | :---: |",
-    `| Total \`http_reqs\` | ${totalReqs} (${fmt(reqRate)} req/s) | Informativo |`,
-    `| \`http_req_failed\` (errores técnicos) | ${fmt(failedRate)}% | \`< 1.00%\` |`,
-    `| \`http_req_duration\` global \`p(95)\` | ${fmt(overallP95)} ms | Informativo |`,
-    `| \`http_req_duration{type:read}\` (\`GET\`) \`p(95)\` | ${fmt(readP95)} ms | \`< 800 ms\` |`,
-    `| \`http_req_duration{type:booking}\` (\`POST\`) \`p(95)\` | ${fmt(bookingP95)} ms | \`< 1500 ms\` |`,
-    `| \`checks\` exitosos | ${fmt(checksRate)}% | \`> 99.00%\` |`,
-    `| Reservas \`201 CONFIRMED\` / \`409 ROOM_UNAVAILABLE\` / Otros | ${confirmed} / ${conflicts} / ${unexpected} | Informativo |`,
+    "| Métrica | Valor observado | Umbral referencia | Estado |",
+    "| :--- | :---: | :---: | :---: |",
+    `| Total \`http_reqs\` | ${totalReqs} (${fmt(reqRate)} req/s) | Informativo | Informativo |`,
+    `| \`http_req_failed\` (errores técnicos) | ${fmt(failedRate)}% | \`${thresholdTargets.failedPct}\` | ${thresholdBadge(m.http_req_failed)} |`,
+    `| \`http_req_duration\` global (\`p90\` / \`p95\`) | ${fmt(overallP90)} / ${fmt(overallP95)} ms | Informativo | Informativo |`,
+    `| \`http_req_duration{type:read}\` (\`GET\` \`p90\` / \`p95\`) | ${fmt(readP90)} / ${fmt(readP95)} ms | \`${thresholdTargets.readP95}\` | ${thresholdBadge(readMetric)} |`,
+    `| \`http_req_duration{type:booking}\` (\`POST\` \`p90\` / \`p95\`) | ${fmt(bookingP90)} / ${fmt(bookingP95)} ms | \`${thresholdTargets.bookingP95}\` | ${thresholdBadge(bookingMetric)} |`,
+    `| \`checks\` exitosos | ${fmt(checksRate)}% | \`${thresholdTargets.checksPct}\` | ${thresholdBadge(m.checks)} |`,
+    `| Reservas \`201 CONFIRMED\` / \`409 ROOM_UNAVAILABLE\` / Otros | ${confirmed} / ${conflicts} / ${unexpected} | Informativo | Informativo |`,
     ""
   ].join("\n");
 

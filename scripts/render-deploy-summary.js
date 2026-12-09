@@ -39,16 +39,29 @@ function main() {
   const serviceSummaries = summaryFiles
     .map(file => {
       try {
-        return JSON.parse(fs.readFileSync(file, "utf8"));
+        const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+        if (parsed && typeof parsed.slug === "string" && Array.isArray(parsed.cases)) {
+          return parsed;
+        }
+        return null;
       } catch (_e) {
         return null;
       }
     })
     .filter(Boolean);
 
-  const blockingFailure = Object.values(gateResults).some(
-    res => res === "failure" || res === "cancelled"
-  );
+  const ranFunctionalJobs = [
+    gateResults.inventory,
+    gateResults.booking,
+    gateResults.contracts,
+    gateResults.gatewayUi
+  ].some(res => res !== "skipped");
+  const totalCasesExecuted = serviceSummaries.reduce((acc, s) => acc + (s.total || 0), 0);
+  const zeroFunctionalCasesExecuted = ranFunctionalJobs && totalCasesExecuted === 0;
+
+  const blockingFailure =
+    Object.values(gateResults).some(res => res === "failure" || res === "cancelled") ||
+    zeroFunctionalCasesExecuted;
 
   const lines = [
     `## ${blockingFailure ? "🚫 Quality Gates BLOQUEADOS" : "✅ Quality Gates APROBADOS"} – Reserva360 Deploy Pipeline`,
@@ -107,6 +120,13 @@ function main() {
 
   for (const k6Md of k6MarkdownFiles) {
     lines.push(fs.readFileSync(k6Md, "utf8"));
+    lines.push("");
+  }
+
+  if (zeroFunctionalCasesExecuted) {
+    lines.push(
+      "> ❌ **Quality Gate fallido:** se ejecutaron jobs funcionales pero el total consolidado de casos ejecutados fue `0` (revisa el filtro `--grep`)."
+    );
     lines.push("");
   }
 

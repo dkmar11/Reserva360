@@ -1,9 +1,12 @@
 const { test, expect } = require("@playwright/test");
 const {
   getFreePort,
+  startInventory,
   startBooking,
+  startGateway,
   startBookingAndInventory,
-  startSpyServer
+  startSpyServer,
+  startFaultInjectableProxy
 } = require("../helpers/cluster");
 
 test.describe("Integración Booking API <-> Inventory API", () => {
@@ -66,6 +69,7 @@ test.describe("Integración Booking API <-> Inventory API", () => {
     async ({ playwright }) => {
       const stack = await startBookingAndInventory();
       const bookingApi = await playwright.request.newContext({ baseURL: stack.bookingUrl });
+      const inventoryApi = await playwright.request.newContext({ baseURL: stack.inventoryUrl });
 
       try {
         const res = await bookingApi.post("/bookings", {
@@ -89,8 +93,17 @@ test.describe("Integración Booking API <-> Inventory API", () => {
         const listRes = await bookingApi.get("/bookings");
         const listBody = await listRes.json();
         expect(listBody.data).toEqual([]);
+
+        const availabilityRes = await inventoryApi.get("/rooms/R103/availability");
+        expect(availabilityRes.status()).toBe(200);
+        const availabilityBody = await availabilityRes.json();
+        expect(availabilityBody).toMatchObject({
+          roomId: "R103",
+          available: false
+        });
       } finally {
         await bookingApi.dispose();
+        await inventoryApi.dispose();
         await stack.stop();
       }
     }
@@ -104,6 +117,7 @@ test.describe("Integración Booking API <-> Inventory API", () => {
     async ({ playwright }) => {
       const stack = await startBookingAndInventory();
       const bookingApi = await playwright.request.newContext({ baseURL: stack.bookingUrl });
+      const inventoryApi = await playwright.request.newContext({ baseURL: stack.inventoryUrl });
 
       try {
         const res = await bookingApi.post("/bookings", {
@@ -126,8 +140,19 @@ test.describe("Integración Booking API <-> Inventory API", () => {
         const listRes = await bookingApi.get("/bookings");
         const listBody = await listRes.json();
         expect(listBody.data).toEqual([]);
+
+        for (const availableRoomId of ["R101", "R102"]) {
+          const availabilityRes = await inventoryApi.get(`/rooms/${availableRoomId}/availability`);
+          expect(availabilityRes.status()).toBe(200);
+          const availabilityBody = await availabilityRes.json();
+          expect(availabilityBody).toMatchObject({
+            roomId: availableRoomId,
+            available: true
+          });
+        }
       } finally {
         await bookingApi.dispose();
+        await inventoryApi.dispose();
         await stack.stop();
       }
     }
@@ -149,7 +174,9 @@ test.describe("Integración Booking API <-> Inventory API", () => {
           { customerName: "Ana Pérez", roomId: "R101", nights: 0 },
           { customerName: "Ana Pérez", roomId: "R101", nights: 31 },
           { customerName: "Ana Pérez", roomId: "R101", nights: 2.5 },
-          { customerName: "Ana Pérez", nights: 2 }
+          { customerName: "Ana Pérez", nights: 2 },
+          { customerName: "Ana Pérez", roomId: "R101", nights: "2" },
+          { customerName: "Ana Pérez", roomId: 101, nights: 2 }
         ];
 
         for (const payload of invalidPayloads) {
@@ -242,11 +269,25 @@ test.describe("Integración Booking API <-> Inventory API", () => {
         const statuses = [resA.status(), resB.status()].sort((a, b) => a - b);
         expect(statuses).toEqual([201, 409]);
 
+        const responses = [resA, resB];
+        const successRes = responses.find(r => r.status() === 201);
+        const conflictRes = responses.find(r => r.status() === 409);
+
+        const successBody = await successRes.json();
+        const conflictBody = await conflictRes.json();
+        expect(conflictBody).toEqual({
+          error: {
+            code: "ROOM_UNAVAILABLE",
+            message: expect.any(String)
+          }
+        });
+
         const listRes = await bookingApiA.get("/bookings");
         const listBody = await listRes.json();
         expect(listBody.data).toHaveLength(1);
         expect(listBody.data[0]).toMatchObject({
           roomId: "R102",
+          customerName: successBody.data.customerName,
           status: "CONFIRMED"
         });
 
@@ -258,6 +299,121 @@ test.describe("Integración Booking API <-> Inventory API", () => {
         await bookingApiB.dispose();
         await inventoryApi.dispose();
         await stack.stop();
+      }
+    }
+  );
+
+  test(
+    "TC-INT-C7-Recuperación controlada de Booking API tras fallo transitorio 5xx de Inventory API",
+    {
+      tag: ["@TC-INT-C7", "@booking", "@inventory", "@resilience", "@regression", "@integration"]
+    },
+    async ({ playwright }) => {
+      const inventory = await startInventory();
+      const proxy = await startFaultInjectableProxy(inventory.url);
+      const booking = await startBooking({ inventoryUrl: proxy.url });
+      const bookingApi = await playwright.request.newContext({ baseURL: booking.url });
+      const inventoryApi = await playwright.request.newContext({ baseURL: inventory.url });
+
+      try {
+        proxy.setMode("500");
+
+        const failedRes = await bookingApi.post("/bookings", {
+          data: {
+            customerName: "Mateo Silva",
+            roomId: "R101",
+            nights: 2
+          }
+        });
+        expect(failedRes.status()).toBe(500);
+        const failedBody = await failedRes.json();
+        expect(failedBody).toEqual({
+          error: {
+            code: "INVENTORY_INTERNAL_ERROR",
+            message: expect.any(String)
+          }
+        });
+
+        const listBeforeRecovery = await bookingApi.get("/bookings");
+        expect(listBeforeRecovery.status()).toBe(200);
+        expect((await listBeforeRecovery.json()).data).toEqual([]);
+
+        const availabilityBeforeRecovery = await inventoryApi.get("/rooms/R101/availability");
+        expect((await availabilityBeforeRecovery.json()).available).toBe(true);
+
+        proxy.setMode("pass");
+
+        const recoveredRes = await bookingApi.post("/bookings", {
+          data: {
+            customerName: "Mateo Silva",
+            roomId: "R101",
+            nights: 2
+          }
+        });
+        expect(recoveredRes.status()).toBe(201);
+        const recoveredBody = await recoveredRes.json();
+        expect(recoveredBody.data).toMatchObject({
+          id: "B0001",
+          customerName: "Mateo Silva",
+          roomId: "R101",
+          nights: 2,
+          status: "CONFIRMED"
+        });
+
+        const availabilityAfterRecovery = await inventoryApi.get("/rooms/R101/availability");
+        expect((await availabilityAfterRecovery.json()).available).toBe(false);
+      } finally {
+        await bookingApi.dispose();
+        await inventoryApi.dispose();
+        await booking.stop();
+        await proxy.stop();
+        await inventory.stop();
+      }
+    }
+  );
+
+  test(
+    "TC-INT-C8-Degradación 503 y recuperación del Gateway ante caída de Booking API",
+    {
+      tag: ["@TC-INT-C8", "@gateway", "@booking", "@resilience", "@regression", "@integration"]
+    },
+    async ({ playwright }) => {
+      const inventory = await startInventory();
+      let booking = await startBooking({ inventoryUrl: inventory.url });
+      const bookingPort = booking.port;
+      const gateway = await startGateway({
+        inventoryUrl: inventory.url,
+        bookingUrl: booking.url
+      });
+      const gatewayApi = await playwright.request.newContext({ baseURL: gateway.url });
+
+      try {
+        await booking.stop();
+
+        const degradedBookingsRes = await gatewayApi.get("/api/bookings/bookings");
+        expect(degradedBookingsRes.status()).toBe(503);
+        expect(await degradedBookingsRes.json()).toEqual({
+          error: {
+            code: "UPSTREAM_UNAVAILABLE",
+            message: expect.any(String)
+          }
+        });
+
+        const healthRes = await gatewayApi.get("/api/health");
+        expect(healthRes.status()).toBe(200);
+        const roomsRes = await gatewayApi.get("/api/inventory/rooms");
+        expect(roomsRes.status()).toBe(200);
+
+        booking = await startBooking({ port: bookingPort, inventoryUrl: inventory.url });
+
+        const recoveredBookingsRes = await gatewayApi.get("/api/bookings/bookings");
+        expect(recoveredBookingsRes.status()).toBe(200);
+        expect(await recoveredBookingsRes.json()).toEqual({ data: [] });
+      } finally {
+        await gatewayApi.dispose();
+        await gateway.stop();
+        await booking.stop();
+        await inventory.stop();
       }
     }
   );

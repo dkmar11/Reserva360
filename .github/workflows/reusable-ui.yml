@@ -1,5 +1,8 @@
 name: "Reusable – UI End-to-End Tests"
 
+permissions:
+  contents: read
+
 on:
   workflow_call:
     inputs:

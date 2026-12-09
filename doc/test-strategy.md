@@ -1,55 +1,65 @@
 # Test Strategy – Reserva360
 
-## 1. Descripción del sistema, arquitectura y alcance
+## 1. Propósito, arquitectura y alcance
 
-**Reserva360** es una aplicación web distribuida (Node.js `>=20`, Express) para consultar disponibilidad de habitaciones y registrar reservas hoteleras con almacenamiento en memoria.
+**Reserva360** es una aplicación web distribuida (Node.js `>=20`, Express) para consultar disponibilidad de habitaciones y registrar reservas hoteleras con almacenamiento en memoria. Este documento define la estrategia integral de aseguramiento de calidad basada en riesgos, alineada al enunciado del proyecto final (`doc/enunciado_proyecto_final_reserva360.md`) y al comportamiento real observado en el código fuente.
 
-### Arquitectura
+### Arquitectura real verificada
 
-| Componente | Responsabilidad | Puerto |
-| :--- | :--- | :---: |
-| **Frontend + Gateway** (`src/gateway.js`, `public/`) | Interfaz web y proxy hacia las APIs (`/api/inventory/*`, `/api/bookings/*`, `/api/health`) | `3000` |
-| **Inventory API** (`src/inventory.js`) | Gestión de habitaciones, consulta de disponibilidad y reserva en inventario | `4001` |
-| **Booking API** (`src/booking.js`) | Validación y registro de reservas; consume Inventory API | `4002` |
+| Componente | Responsabilidad | Puerto por defecto | Código fuente |
+| :--- | :--- | :---: | :--- |
+| **Frontend + Gateway** | Interfaz web estática y proxy inverso hacia las APIs (`/api/inventory/*`, `/api/bookings/*`, `/api/health`) | `3000` | `src/gateway.js`, `public/` |
+| **Inventory API** | Catálogo de habitaciones (`GET /rooms`, `GET /rooms/:id`), disponibilidad (`GET /rooms/:id/availability`) y bloqueo (`POST /rooms/:id/reserve` → `HELD`) | `4001` | `src/inventory.js` |
+| **Booking API** | Validación y registro de reservas (`GET /bookings`, `POST /bookings` → `CONFIRMED`); consume Inventory API | `4002` | `src/booking.js` |
 
-**Flujo principal:** el usuario consulta habitaciones en el frontend; al confirmar una reserva, el frontend envía la solicitud a `Booking API`, que valida los datos, consulta disponibilidad en `Inventory API`, solicita reservar la habitación y, si se confirma, registra la reserva (`CONFIRMED`).
+**Flujo principal:** el usuario consulta habitaciones en el frontend; al confirmar una reserva, el frontend envía `POST /api/bookings/bookings` al Gateway, que reenvía la petición a `Booking API`. `Booking API` valida los datos (`400` si son inválidos), consulta disponibilidad (`GET /rooms/:id/availability`), solicita el bloqueo en `Inventory API` (`POST /rooms/:id/reserve`) y, si se confirma (`200 HELD`), registra la reserva en memoria (`201 CONFIRMED`).
 
 ### Alcance (In-Scope)
-* Pruebas de integración entre `Booking API` e `Inventory API` (mín. 5 escenarios).
-* Pruebas de contrato consumidor-proveedor entre `Booking API` e `Inventory API` (mín. 5 contratos).
-* Pruebas UI end-to-end sobre los flujos críticos de la interfaz web (mín. 5 escenarios).
-* Pruebas de rendimiento con k6 (Smoke, Load, Stress y Spike), ejecutables de forma **opcional bajo demanda**.
-* Dos pipelines en GitHub Actions: uno enfocado en **ejecución granular de QA** y otro en **CI/CD y despliegue por servicio** con Quality Gates y reportes.
+* Pruebas de integración entre `Booking API`, `Inventory API` y `Gateway` (**8 escenarios** automatizados: 5 obligatorios + 1 concurrencia + 2 resiliencia/recuperación).
+* Pruebas de contrato consumidor-proveedor con Pact JS entre `Booking API` e `Inventory API` (**6 contratos**: 5 base + 1 detección de *breaking change*).
+* Pruebas UI end-to-end sobre los flujos críticos de la interfaz web con Playwright + Page Object Model (**5 escenarios**).
+* Pruebas de rendimiento con k6 (**4 escenarios**: Smoke, Load, Stress y Spike), con `smoke` como Quality Gate automático en PR/`main` en `deploy.yml` y ejecución bajo demanda para `load`/`stress`/`spike`.
+* Validación sintáctica (`npm run validate`) y dos pipelines en GitHub Actions (`qa-tests.yml` y `deploy.yml`) con Quality Gates, resumen consolidado (`$GITHUB_STEP_SUMMARY`) y publicación de artifacts.
 
 ### Fuera de alcance (Out-of-Scope)
-* Desarrollo de nuevas funcionalidades de negocio (autenticación, pagos, persistencia en BD).
-* Pruebas de penetración, auditorías de seguridad o compatibilidad móvil/navegadores obsoletos.
-* Pruebas de carga contra entornos productivos o compartidos.
+* Modificación o desarrollo de funcionalidades de negocio sobre la aplicación base (`src/*.js`, `public/*`), incluyendo autenticación, pagos o persistencia en base de datos.
+* Pruebas de penetración, auditorías formales de seguridad o compatibilidad con navegadores obsoletos.
+* Pruebas de carga destructivas contra entornos productivos o servicios externos/compartidos.
+* Declaración de conformidad formal con normas ISO (las prácticas aquí descritas se inspiran en buenas prácticas de calidad pero no constituyen certificación normativa).
 
 ---
 
 ## 2. Análisis de riesgos priorizados
 
-> El siguiente análisis de riesgos incluye tanto riesgos activos de la aplicación base como riesgos identificados sobre funcionalidades no existentes todavía que no se implementarán en este alcance.
+> Este registro prioriza los riesgos reales observados en la arquitectura en memoria de Reserva360 junto con sus controles de mitigación y verificación automatizada.
 
-| ID | Riesgo | Probabilidad | Impacto | Prioridad | Mitigación |
-| :---: | :--- | :---: | :---: | :---: | :--- |
-| **R1** | Reserva duplicada o estado inconsistente al intentar reservar una habitación ya ocupada o inexistente | Alta | Alto | **Crítica** | Pruebas de integración validando rechazo `409`/`404` e idempotencia. |
-| **R2** | Ruptura de contrato entre `Booking API` (consumidor) e `Inventory API` (proveedor) | Media | Alto | **Alta** | Pruebas de contrato automatizadas en cada PR verificando rutas, códigos HTTP y esquemas. |
-| **R3** | Fallo no controlado o creación de reservas inválidas ante caída de `Inventory API` | Media | Alto | **Alta** | Prueba de integración simulando indisponibilidad de inventario (esperado `503` sin crear reserva). |
-| **R4** | Accesos no autorizados a las APIs, ya que no existen mecanismos de seguridad | Media | Media | **Media** | Riesgo aceptado para laboratorio; en una etapa futura se implementarán mecanismos de autenticación y autorización. |
-| **R5** | Degradación de latencia o errores bajo carga concurrente en consultas y reservas | Media | Alto | **Alta** | Suite de rendimiento k6 (4 escenarios) con thresholds explícitos ejecutables bajo demanda en CI/CD. |
+| ID | Riesgo | Probabilidad | Impacto | Prioridad | Mitigación | Verificación |
+| :---: | :--- | :---: | :---: | :---: | :--- | :--- |
+| **R1** | Reserva duplicada o estado inconsistente al intentar reservar una habitación ya ocupada, inexistente o en concurrencia | Alta | Alto | **Crítica** | Validar rechazo `409`/`404` sin crear reserva y comprobar atomicidad ante solicitudes concurrentes | `@TC-INT-C1`, `@TC-INT-C2`, `@TC-INT-C3`, `@TC-INT-C6` |
+| **R2** | Ruptura de contrato HTTP/esquema entre `Booking API` (consumidor) e `Inventory API` (proveedor) | Media | Alto | **Alta** | Contratos Pact verificando rutas, códigos HTTP, cabeceras y campos obligatorios + prueba negativa de *breaking change* | `@TC-CTR-C1`..`@TC-CTR-C6` |
+| **R3** | Fallo no controlado o creación de reservas inválidas ante indisponibilidad o error 5xx de `Inventory API` | Media | Alto | **Alta** | Simular caída (`503`) y error transitorio (`500`) verificando ausencia de reservas confirmadas y recuperación posterior | `@TC-INT-C5`, `@TC-INT-C7` |
+| **R4** | Accesos no autorizados a las APIs por ausencia de autenticación/autorización en la app base | Media | Media | **Media** | Riesgo aceptado para entorno de laboratorio académico; documentado como requisito previo antes de exposición productiva | Revisión documental (`OPEN QUESTION`) |
+| **R5** | Degradación de latencia, agotamiento de sockets o fallos técnicos bajo carga concurrente | Media | Alto | **Alta** | Suite k6 de 4 escenarios separando `GET` (`type:read`) y `POST` (`type:booking`), y diferenciando `409` funcional de errores técnicos | `tests/perf/k6/*.js` (`smoke` en CI + `load`/`stress`/`spike` bajo demanda) |
+| **R6** | Desincronización visual en UI o fallo silencioso en Gateway cuando cambia disponibilidad o cae `Booking API` | Media | Alto | **Alta** | Validar recarga automática de catálogo/listado tras reserva, bloqueo de `R103` y degradación `503` + recuperación en Gateway | `@TC-E2E-C1`..`@TC-E2E-C5`, `@TC-INT-C8` |
+| **R7** | Brechas de validación/resiliencia en app base: `roomId: ""` en `src/booking.js:14` no falla como `400` sino `503`, y `fetch` upstream carece de timeouts (`AbortSignal.timeout`) | Alta | Medio | **Media** | Documentar ambos hallazgos en `FINAL-REVIEW.md` y `resilience-test-matrix.md` sin alterar `src/`; cubrir validación estándar en `@TC-INT-C4` | `@TC-INT-C4`, `qa-deliverables/07-resilience/resilience-test-matrix.md` |
 
 ---
 
 ## 3. Enfoque por nivel de prueba y taxonomía de casos
 
-| Nivel | Qué se prueba | Justificación |
-| :--- | :--- | :--- |
-| **Integración** (mín. 5) | Colaboración real entre `Booking API` e `Inventory API`: reserva exitosa (`201`), habitación no disponible (`409`), inexistente (`404`), datos inválidos sin invocar inventario (`400`) y fallo de inventario (`503`). | Valida la lógica de negocio distribuida y el manejo de errores entre servicios de forma rápida y determinista, sin depender de la UI. |
-| **Contrato** (mín. 5) | Acuerdo HTTP entre `Booking API` e `Inventory API` (método, ruta, códigos `200`/`404`/`409`/error, estructura y campos obligatorios de request/response). | Previene incompatibilidades (*breaking changes*) entre servicios antes de integrarlos o desplegarlos. |
-| **UI / E2E** (mín. 5) | Flujos críticos desde el navegador: carga de habitaciones, bloqueo de selección de `R103`, reserva válida con confirmación, validación de datos inválidos y actualización de disponibilidad + listado. | Verifica la experiencia real del usuario final, el enrutamiento del Gateway y la sincronización visual del DOM. |
-| **Rendimiento** (4 escenarios) | Comportamiento de endpoints de consulta (`GET`) y reserva (`POST`) bajo carga con k6: **Smoke** (1 VU, 1 min), **Load** (hasta 20 VUs, 5–8 min), **Stress** (40–60 VUs, 8–10 min) y **Spike** (pico 40 VUs, 3–5 min). | Permite medir latencia (`p95`), tasa de error y throughput bajo concurrencia e identificar límites y cuellos de botella en laboratorio bajo demanda. |
+> **Distinción explícita entre niveles:** las pruebas de **Contrato** (`tests/contract/`) verifican compatibilidad de esquema, método, ruta, cabeceras y estados HTTP entre consumidor (`BookingAPI`) y proveedor (`InventoryAPI`) de forma independiente mediante Pact; las pruebas de **Integración** (`tests/integration/`) validan comportamiento funcional, reglas de negocio, concurrencia y manejo de fallos sobre los procesos reales conectados.
+
+| Nivel | Cantidad | Qué se prueba | Justificación |
+| :--- | :---: | :--- | :--- |
+| **Validación estática** | 10 archivos | Sintaxis JS (`node --check`) de `src/*.js`, `public/app.js` y `scripts/*.js` mediante `npm run validate`. | Detecta errores de sintaxis tempranamente antes de levantar servicios o ejecutar suites. |
+| **Integración** | 8 (mín. 5) | `TC-INT-C1`..`C6` (reserva `201`, conflicto `409`, inexistente `404`, validación `400` con spy de 0 llamadas a inventario, caída `503`, concurrencia) + `TC-INT-C7` (recuperación tras `500`) y `TC-INT-C8` (degradación `503` y recuperación de Gateway). | Valida la colaboración real entre procesos y manejo controlado de fallos sin depender de la UI. |
+| **Contrato (Pact)** | 6 (mín. 5) | `TC-CTR-C1`..`C5` (disponibilidad `200`, `404`, conflicto `409`, reserva `200 HELD`, estructura estable de error incluyendo simulación consumer-side `500`) + `TC-CTR-C6` (detección de *breaking change*). | Previene incompatibilidades consumidor-proveedor antes de integrar o desplegar servicios por separado. |
+| **UI / E2E** | 5 (mín. 5) | `TC-E2E-C1`..`C5` usando Page Object (`Reserva360Page`) y selectores accesibles: carga inicial, bloqueo de `R103`, confirmación de reserva + reset de formulario, validación HTML5 + backend, actualización visual de disponibilidad y listado. | Verifica la experiencia real en navegador Chromium, el proxy Gateway y la sincronización del DOM. |
+| **Rendimiento (k6)** | 4 escenarios | **Smoke** (1 VU, 1 min), **Load** (ramp-up a 20 VUs, 6 min), **Stress** (escalones hasta 50 VUs, 9 min) y **Spike** (pico a 40 VUs, 4 min). | Mide latencia (`p90`/`p95`), tasa de error técnico y throughput distinguiendo `201` de `409` funcional. |
+
+### Enfoque de Resiliencia y Seguridad
+* **Resiliencia (`@resilience`):** se ejecutan experimentos acotados localmente (`TC-INT-C5`, `TC-INT-C7`, `TC-INT-C8`) verificando aislamiento de fallos, ausencia de reservas corruptas y recuperación al restablecer el upstream. Se reporta por separado que la app base no implementa *retries* con *backoff*, *circuit breaker*, *timeouts* explícitos ni *idempotency keys*.
+* **Seguridad:** no se ejecutan pruebas destructivas ni de penetración; se garantiza el uso exclusivo de datos sintéticos, permisos mínimos en GitHub Actions (`contents: read`) y guarda de seguridad en `scripts/run-k6.js` para bloquear ejecuciones de carga contra URLs no locales salvo autorización explícita (`ALLOW_REMOTE_TARGET=true`).
 
 ### Taxonomía de nombres de casos y tags en 3 dimensiones
 
@@ -64,86 +74,100 @@
 
 | Dimensión | Formato / Ejemplos | Propósito |
 | :--- | :--- | :--- |
-| **1. ID único** | `@TC-INT-C1`, `@TC-CTR-C2`, `@TC-E2E-C3` | Ejecutar un caso específico de forma aislada desde el pipeline de QA. |
+| **1. ID único** | `@TC-INT-C1`..`@TC-INT-C8`, `@TC-CTR-C1`..`@TC-CTR-C6`, `@TC-E2E-C1`..`@TC-E2E-C5` | Ejecutar un caso específico de forma aislada desde el pipeline de QA o en local. |
 | **2. Servicio / dominio** | `@inventory`, `@booking`, `@gateway` | Agrupar, filtrar y reportar pruebas por servicio en el pipeline de despliegue. |
-| **3. Tipo / prioridad** | `@smoke`, `@regression`, `@critical`, `@negative`, `@integration`, `@contract`, `@ui` | Seleccionar profundidad de ejecución (ej. smoke rápido vs. regresión completa). |
+| **3. Tipo / prioridad** | `@smoke`, `@regression`, `@critical`, `@negative`, `@resilience`, `@integration`, `@contract`, `@ui` | Seleccionar profundidad o enfoque de ejecución (smoke, regresión, resiliencia). |
 
 * **Ejemplo de definición y ejecución selectiva:**
   `test('TC-E2E-C3-Registro de reserva válida y mensaje de confirmación', { tag: ['@TC-E2E-C3', '@booking', '@gateway', '@smoke', '@critical', '@ui'] }, ...)`
-  Ejecución independiente mediante `npx playwright test --grep "@TC-E2E-C3"` o por servicio con `--grep "@booking"`.
+  Ejecución independiente mediante `npx playwright test --grep "@TC-E2E-C3"`, por servicio (`npm run test:booking`) o por resiliencia (`npm run test:resilience`).
 
 ---
 
-## 4. Herramientas seleccionadas y justificación técnica
+## 4. Matriz de cobertura (Trazabilidad)
+
+| Requisito | Riesgo(s) | Nivel | Casos / Scripts | Artefacto principal | Evidencia esperada |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **REQ-01** Test Strategy | R1–R7 | Estrategia | Estrategia, riesgos, matriz y gates | `doc/test-strategy.md`, `qa-deliverables/01-strategy/test-strategy.md` | Documento aprobado con trazabilidad completa |
+| **REQ-02** Integración (≥5) | R1, R3, R6, R7 | Integración + Resiliencia | `@TC-INT-C1`..`@TC-INT-C8` | `tests/integration/booking-inventory.integration.spec.js` | 8/8 `PASS` en `npm run test:integration` y por ID |
+| **REQ-03** Contratos (≥5) | R2 | Contrato (Pact) | `@TC-CTR-C1`..`@TC-CTR-C6` | `tests/contract/booking-inventory.contract.spec.js`, `pacts/` | 6/6 `PASS` en `npm run test:contract` + pacts JSON |
+| **REQ-04** UI / E2E (≥5) | R1, R6 | UI / E2E | `@TC-E2E-C1`..`@TC-E2E-C5` | `tests/ui/reserva360.ui.spec.js`, `tests/ui/pages/reserva360.page.js` | 5/5 `PASS` en `npm run test:ui` + trazas si falla |
+| **REQ-05** Rendimiento (4 escenarios) | R5 | Rendimiento | `smoke`, `load`, `stress`, `spike` | `tests/perf/k6/*.js`, `doc/performance-report.md` | Resúmenes `artifacts/k6/*-summary.{json,md}` y análisis |
+| **REQ-06** Pipeline CI/CD | R1–R5 | CI/CD | `qa-tests.yml`, `deploy.yml`, `reusable-*.yml` | `.github/workflows/*.yml`, `scripts/*.js` | Validación YAML/sintaxis + Quality Gates y summary |
+| **REQ-07** Documentación | R4, R7 | Documentación | README + entregables de auditoría | `README.md`, `qa-deliverables/FINAL-*.md` | Comandos reproducibles y hallazgos verídicos |
+
+---
+
+## 5. Herramientas seleccionadas y justificación técnica
 
 | Área | Herramienta | Justificación |
 | :--- | :--- | :--- |
-| **Integración** | **Playwright** (`APIRequestContext`) | Permite integración rápida con pruebas UI, reutilizar precondiciones en backend cuando el frontend las requiere y unificar el sistema nativo de tags (`--grep`) para ejecución independiente. |
-| **Contrato** | **Pact JS** | Estándar para pruebas de contrato consumidor-proveedor; verifica esquemas, cabeceras y códigos HTTP reales en el pipeline. |
-| **UI (E2E)** | **Playwright** | Auto-waiting nativo (evita esperas fijas), selectores mantenibles, soporte nativo de tags, ejecución headless en CI y reportes HTML con trazas. |
-| **Rendimiento** | **k6** | Bajo consumo de recursos, scripts en JS, thresholds nativos para Quality Gates y métricas detalladas (`http_req_duration`, `http_req_failed`, `http_reqs`, `checks`). |
-| **CI/CD** | **GitHub Actions** | Integración nativa con PRs y `main`, ejecución manual parametrizada (`workflow_dispatch`), *Reusable Workflows* / *Composite Actions*, *Path-based testing*, `$GITHUB_STEP_SUMMARY` y publicación de artifacts. |
+| **Integración** | **Playwright** (`APIRequestContext`) | Unifica el runner, el sistema nativo de tags (`--grep`) y los reportes (`list`, `html`, `json`, `junit`) con pruebas API deterministas. |
+| **Contrato** | **Pact JS (`@pact-foundation/pact`)** | Implementa contratos *consumer-driven* con mock de consumidor, archivos Pact versionables y `Verifier` contra `Inventory API` real. |
+| **UI (E2E)** | **Playwright + POM** | Auto-waiting nativo (sin `waitForTimeout`), selectores accesibles por rol/etiqueta/texto, ejecución headless en CI y trazas/capturas ante fallo. |
+| **Rendimiento** | **Grafana k6** | Scripts versionados en JS, escenarios `constant-vus` / `ramping-vus`, thresholds nativos y generación automática de resúmenes Markdown/JSON. |
+| **CI/CD** | **GitHub Actions** | *Composite Action* (`setup-reserva360`), *Reusable Workflows*, *Path-based testing*, `$GITHUB_STEP_SUMMARY` y *environments* con aprobación opcional. |
 
 ---
 
-## 5. Ambientes, datos de prueba e independencia estricta (Test Isolation)
+## 6. Ambientes, datos de prueba e independencia estricta (Test Isolation)
 
 * **Ambientes:**
-  * **Local:** Node.js `>=20`, `npm ci`, servicios en puertos `3000`, `4001` y `4002`.
-  * **CI (GitHub Actions `ubuntu-latest`):** entorno efímero limpio por ejecución; los servicios se levantan mediante una acción reutilizable verificando `/health` antes de ejecutar pruebas.
-* **Datos iniciales:** `R101` (Suite Andina, disponible), `R102` (Habitación Ejecutiva, disponible), `R103` (Habitación Familiar, no disponible) y `R999` (inexistente, para pruebas `404`).
-* **Independencia estricta de cada test (*Test Isolation*):**
-  * Ningún caso de prueba puede depender del orden de ejecución ni del estado dejado por otro caso; cualquier prueba seleccionada individualmente por su ID (`@TC-INT-C2`, `@TC-E2E-C5`, etc.) debe pasar en solitario con el mismo resultado que dentro de la suite completa.
-  * **Integración:** cada prueba levanta instancias limpias en puertos efímeros dedicados (o reinicia servicios antes del caso) y libera recursos al finalizar.
-  * **Contrato:** uso del mock de Pact para el consumidor y *provider state handlers* que reinician `Inventory API` antes de interacciones que mutan estado.
-  * **UI y k6:** reinicio limpio de procesos antes de cada test/escenario que modifique inventario en memoria; en k6, diferenciar errores técnicos (`5xx`/red) de rechazos funcionales esperados (`409`) al agotarse las 2 habitaciones iniciales.
+  * **Local:** Node.js `>=20` (validado en `v22.19.0`), `npm install` / `npm ci`, puertos por defecto `3000`, `4001` y `4002` (o puertos efímeros en pruebas automatizadas).
+  * **CI (GitHub Actions `ubuntu-latest`):** entorno efímero limpio por job; `setup-reserva360` configura Node `20` con caché npm, instala dependencias, ejecuta `npm run validate` y opcionalmente instala Chromium (`install-browsers`) o levanta servicios (`start-services` con espera de `/health` — usado en `reusable-k6.yml` y `deploy-demo`, mientras `integration`, `contract` y `ui` usan `start-services: "false"` porque levantan sus propios procesos efímeros).
+* **Datos iniciales sintéticos:** `R101` (Suite Andina, disponible), `R102` (Habitación Ejecutiva, disponible), `R103` (Habitación Familiar, no disponible) y `R999` (inexistente, para pruebas `404`). No se utiliza ningún dato personal real ni secreto.
+* **Independencia estricta (*Test Isolation*):**
+  * Ningún test depende del orden de ejecución ni del estado dejado por otro (`workers: 1` en `playwright.config.js`). Cualquier `@TC-*` debe pasar individualmente con `--grep`.
+  * **Integración y UI:** `tests/helpers/cluster.js` levanta procesos frescos en puertos TCP libres (`127.0.0.1:0`) y los detiene en bloques `finally`.
+  * **Contrato:** cada caso usa un subdirectorio limpio en `pacts/` y `startResettableInventoryProxy()` para reiniciar `Inventory API` en cada `stateHandler`.
+  * **k6:** `scripts/run-k6.js` levanta un stack aislado por defecto en local (`USE_EXISTING_SERVICES !== "true"`) y, cuando reutiliza servicios en CI, bloquea objetivos no locales salvo `ALLOW_REMOTE_TARGET=true`.
 
 ---
 
-## 6. Criterios de entrada, salida, suspensión y reanudación
+## 7. Criterios de entrada, salida, severidad, regresión y Quality Gates
 
-* **Entrada:** código y dependencias instaladas (`npm ci` en Node `>=20`), los tres servicios respondiendo `200 UP` en `/health` y datos iniciales restablecidos.
-* **Salida:** 100% de pruebas de integración (≥5), contrato (≥5) y UI (≥5) aprobadas con ejecución independiente verificada; 4 escenarios de k6 ejecutados y analizados; ambos pipelines CI/CD operativos con Quality Gates, resumen automático y artifacts publicados; 0 defectos críticos abiertos.
-* **Suspensión:** fallo en el arranque de cualquier servicio, fallo de infraestructura en CI o defecto bloqueante que impida ejecutar el flujo principal.
-* **Reanudación:** corrección del bloqueo verificada mediante `/health`, restablecimiento del estado en memoria y re-ejecución completa de las suites afectadas.
+### Criterios de entrada, salida, suspensión y reanudación
+* **Entrada:** dependencias instaladas (`npm ci` en Node `>=20`), `npm run validate` sin errores, servicios respondiendo `200 UP` en `/health` (cuando aplique) y datos iniciales restablecidos.
+* **Salida:** 100% de pruebas de integración (`8`), contrato (`6`) y UI (`5`) aprobadas en suite completa y verificables por ID individual; `smoke` de k6 ejecutado y dentro de umbrales; workflows CI/CD válidos sintácticamente; 0 defectos críticos de automatización abiertos y brechas de la app base documentadas.
+* **Suspensión:** fallo de `npm run validate`, fallo en arranque de servicios (`/health`), error de infraestructura en CI o defecto bloqueante en el flujo principal.
+* **Reanudación:** corrección del bloqueo verificada, restablecimiento limpio de estado en memoria y re-ejecución completa de la suite afectada.
 
----
+### Clasificación de severidad de defectos y política de regresión
+* **Critical:** corrupción de reservas, doble reserva aceptada, caída sin respuesta controlada, ruptura de contrato en operación principal. Bloquea entrega (`Quality Gate`).
+* **High:** fallo en flujo E2E principal, código HTTP erróneo en validación/conflicto, threshold de `smoke` k6 incumplido. Bloquea entrega.
+* **Medium:** brecha de validación de borde o ausencia de mecanismo de resiliencia no exigido por la app base (ej. `roomId: ""` en `src/booking.js:14`, ausencia de `AbortSignal.timeout`). Se documenta para remediación planificada.
+* **Low:** mejoras cosméticas o de observabilidad menor. No bloquea entrega.
+* **Política de regresión:** en PRs se ejecuta regresión selectiva por ruta modificada (`detect-changes.js`) más red de seguridad `@smoke` y contratos + `k6 smoke`; al integrar en `main` se ejecuta la regresión funcional completa (`integration`, `contract`, `ui`) junto con `k6 smoke`.
 
-## 7. Estrategia de CI/CD, Quality Gates y métricas de calidad
+### Arquitectura de 2 Pipelines en GitHub Actions y Quality Gates
 
-### Arquitectura de 2 Pipelines en GitHub Actions
-
-1. **Pipeline de QA (`qa-tests.yml`) – Ejecución específica de pruebas (`workflow_dispatch`):**
-   * Diseñado para ejecución bajo demanda orientada a QA.
-   * Permite seleccionar:
-     * **Suite:** `all`, `integration`, `contract`, `ui` o `performance`.
-     * **Filtro por tag o caso específico:** p. ej. `@TC-E2E-C3`, `@TC-INT-C1`, `@booking`, `@smoke` (pasado a `--grep`).
-     * **Escenario de rendimiento k6 (opcional, solo bajo demanda):** `none`, `smoke`, `load`, `stress` o `spike`.
-
-2. **Pipeline de Despliegue (`deploy.yml`) – CI/CD por servicio (`pull_request`, `push` a `main` y manual):**
-   * Organiza la validación **separada por servicio** (`inventory`, `booking`, `gateway/ui`) antes de habilitar el job de despliegue.
-   * **Pruebas selectivas por cambio de servicio (*Path-based testing*):** detecta qué archivos cambiaron para enfocar la ejecución en el servicio afectado manteniendo la red de seguridad de contratos y `@smoke`:
-     * `src/inventory.js` → pruebas `@inventory` + contratos de proveedor + `@smoke`.
-     * `src/booking.js` → pruebas `@booking` + contratos de consumidor + `@smoke`.
-     * `src/gateway.js` o `public/**` → pruebas `@gateway` / `@ui` + `@smoke`.
-     * En `main` / antes de desplegar, se validan las suites obligatorias de integración, contratos y UI.
-   * **Rendimiento opcional bajo demanda:** las pruebas k6 no corren por defecto en cada ejecución; pueden activarse explícitamente bajo demanda (incluyendo `smoke` como gate opcional cuando se requiera validar rendimiento previo a liberar).
-   * **Reporte resumen automático (`$GITHUB_STEP_SUMMARY`):** genera al cierre una tabla Markdown detallando por servicio qué flujos y casos (tags/IDs) se ejecutaron, su estado y los artifacts publicados.
-
-* **Reutilización entre ambos pipelines (*Reusable Workflows / Composite Actions*):**
-  * La instalación (`npm ci`), el arranque de servicios con espera de `/health` y la ejecución por nivel se separan en una *Composite Action* (`setup-reserva360`) y 4 *Reusable Workflows* independientes (`reusable-integration.yml`, `reusable-contract.yml`, `reusable-ui.yml` y `reusable-k6.yml`), evitando duplicar lógica entre `qa-tests.yml` y `deploy.yml`.
-
-### Quality Gates
+1. **Pipeline de QA (`qa-tests.yml`) – Ejecución granular bajo demanda (`workflow_dispatch`):**
+   * Permite seleccionar `suite` (`all`, `integration`, `contract`, `ui`, `none`), `grep_tag` (ej. `@TC-E2E-C3`, `@resilience`, `@booking`) y `k6_scenario` (`none`, `smoke`, `load`, `stress`, `spike`).
+2. **Pipeline de Despliegue (`deploy.yml`) – CI/CD por servicio (`pull_request`, `push` a `main`, `workflow_dispatch`):**
+   * `detect-changes` evalúa `scripts/detect-changes.js` para activar `inventory-integration`, `booking-integration`, `service-contracts` y `gateway-ui` con red de seguridad `@smoke` en niveles complementarios cuando cambia un único servicio, o ejecución completa en `push` a `main` / cambios compartidos / `all-services`.
+   * Activa automáticamente `k6_scenario = smoke` en `pull_request` y `push` a `main` (o el escenario elegido manualmente en `workflow_dispatch`, donde `deploy_demo` inicia en `false` para requerir autorización explícita).
+   * Consolida resultados en `quality-gates` (`scripts/render-deploy-summary.js`), bloqueando `deploy-demo` si algún job falla, es cancelado o ejecuta `0` casos funcionales totales.
+   * Reutiliza `setup-reserva360` y 4 *Reusable Workflows* (`reusable-integration.yml`, `reusable-contract.yml`, `reusable-ui.yml`, `reusable-k6.yml`) con `permissions: contents: read`.
 
 | Gate | Criterio de aprobación | Aplica en |
 | :--- | :--- | :--- |
-| **Build & Health** | `npm ci` exitoso y los 3 servicios operativos (`200 UP`). | `deploy.yml` y `qa-tests.yml` |
-| **Integración** | 100% de pruebas seleccionadas/obligatorias aprobadas (0 fallos). | `deploy.yml` (bloquea despliegue) |
-| **Contratos** | 100% de contratos consumidor-proveedor verificados. | `deploy.yml` (bloquea despliegue) |
-| **UI (E2E)** | 100% de escenarios críticos aprobados. | `deploy.yml` (bloquea despliegue) |
-| **Rendimiento k6 (bajo demanda)** | Al ejecutarse: `http_req_failed < 1%`, `p95 GET < 800 ms`, `p95 reserva < 1500 ms`, `checks > 99%`. | `qa-tests.yml` / opcional en `deploy.yml` |
+| **Build & Syntax** | `npm ci` exitoso, `npm run validate` (`0` errores) y `/health` `200 UP` (cuando inicia stack). | `deploy.yml` y `qa-tests.yml` |
+| **Integración** | 100% de pruebas seleccionadas/obligatorias aprobadas (`0` fallos, total > 0). | `deploy.yml` (bloquea `deploy-demo`) |
+| **Contratos** | 100% de contratos Pact aprobados incluyendo detección de ruptura (`TC-CTR-C6`). | `deploy.yml` (bloquea `deploy-demo`) |
+| **UI (E2E)** | 100% de flujos críticos UI aprobados. | `deploy.yml` (bloquea `deploy-demo`) |
+| **Rendimiento k6** | **Smoke / Load:** `http_req_failed < 1%`, `p95 GET < 800 ms`, `p95 POST < 1500 ms`, `checks > 99%`.<br>**Stress:** `< 5%`, `< 1500 ms`, `< 2500 ms`, `> 95%`.<br>**Spike:** `< 2%`, `< 1200 ms`, `< 2000 ms`, `> 98%`.<br>*(Objetivos académicos de laboratorio; no garantizan capacidad productiva).* | `smoke` automático en PR/`main` (`deploy.yml`); otros escenarios bajo demanda |
+
+---
+
+## 8. Métricas, supuestos explícitos y preguntas abiertas (`OPEN QUESTIONS`)
 
 ### Métricas de calidad
-* **Tasa de aprobación (Pass Rate):** `100%` en suites funcionales (integración, contrato y UI).
-* **Estabilidad e independencia:** `0%` de flakiness tanto en ejecución completa como por caso individual (`@ID`).
-* **Rendimiento (k6):** `http_req_duration` (`p95 GET < 800 ms`, `p95 reserva < 1500 ms`), `http_req_failed < 1%`, `http_reqs` (throughput) y `checks > 99%`.
+* **Tasa de aprobación (Pass Rate):** `100%` en suites funcionales (`8` integración + `6` contrato + `5` UI = `19` casos).
+* **Estabilidad e independencia:** `0%` de fallos intermitentes en ejecución completa o aislada por `@TC-*`.
+* **Rendimiento (k6):** `http_req_duration` (`p90` y `p95` separados para `type:read` y `type:booking`), `http_req_failed` (errores técnicos excluyendo `409`), `http_reqs` y `checks`.
+
+### Supuestos explícitos
+1. La aplicación base permanece inmutable (`src/*.js` y `public/*`) conforme al enunciado; los hallazgos de validación o resiliencia se reportan como brechas sin parchear la aplicación.
+2. En memoria inicial solo existen 2 habitaciones disponibles (`R101`, `R102`), por lo que bajo carga k6 `409 ROOM_UNAVAILABLE` es comportamiento funcional esperado tras agotarse el inventario.
+3. Los workflows de GitHub Actions se validaron sintácticamente y mediante ejecución equivalente local de los scripts; la ejecución remota en runners de GitHub depende de tener el repositorio alojado con Actions habilitado y ambiente `demo` configurado.
+

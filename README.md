@@ -1,6 +1,6 @@
 # Reserva360 – Estrategia Integral de Aseguramiento de Calidad
 
-Aplicación web distribuida para consulta de disponibilidad hotelera y registro de reservas, acompañada de una estrategia integral de QA Automation (Integración, Contratos, UI E2E, Rendimiento con k6 y 2 pipelines CI/CD en GitHub Actions).
+Aplicación web distribuida para consulta de disponibilidad hotelera y registro de reservas, acompañada de una estrategia integral de QA Automation (Integración y Resiliencia, Contratos Pact, UI E2E con Page Object Model, Rendimiento con k6 y 2 pipelines CI/CD en GitHub Actions).
 
 ---
 
@@ -20,30 +20,44 @@ Aplicación web distribuida para consulta de disponibilidad hotelera y registro 
 
 ```text
 ├── .github/
-│   ├── actions/setup-reserva360/action.yml   # Composite Action reutilizable (Node, deps, Chromium, /health)
+│   ├── actions/setup-reserva360/action.yml   # Composite Action (Node, caché npm, validate, Chromium, /health)
 │   └── workflows/
-│       ├── reusable-integration.yml          # Reusable Workflow exclusivo para Integración / API
-│       ├── reusable-contract.yml             # Reusable Workflow exclusivo para Contratos (Pact JS)
-│       ├── reusable-ui.yml                   # Reusable Workflow exclusivo para UI End-to-End
-│       ├── reusable-k6.yml                   # Reusable Workflow exclusivo para Rendimiento k6
+│       ├── reusable-integration.yml          # Reusable Workflow para Integración / API
+│       ├── reusable-contract.yml             # Reusable Workflow para Contratos (Pact JS)
+│       ├── reusable-ui.yml                   # Reusable Workflow para UI End-to-End
+│       ├── reusable-k6.yml                   # Reusable Workflow para Rendimiento k6
 │       ├── qa-tests.yml                      # Pipeline 1: Ejecución granular de QA bajo demanda
-│       └── deploy.yml                        # Pipeline 2: Validación por servicio (Path-based) + Despliegue
+│       └── deploy.yml                        # Pipeline 2: Validación por servicio (Path-based) + Quality Gates
 ├── doc/
 │   ├── enunciado_proyecto_final_reserva360.md
-│   ├── test-strategy.md                      # Estrategia de pruebas aprobada
-│   └── performance-report.md                 # Diseño, métricas y plantilla de análisis k6
+│   ├── test-strategy.md                      # Estrategia de pruebas canónica
+│   └── performance-report.md                 # Diseño, métricas k6 y análisis técnico
+├── qa-deliverables/                          # Entregables trazables por especialidad y auditoría final
+│   ├── 00-intake/                            # Análisis del enunciado y matriz de trazabilidad
+│   ├── 01-strategy/                          # Resumen de estrategia enlazado a doc/test-strategy.md
+│   ├── 02-integration/                       # Plan y resultados de integración
+│   ├── 03-contract/                          # Mapa de contratos Pact y breaking-change check
+│   ├── 04-ui-e2e/                            # Matriz de flujos UI E2E y locators
+│   ├── 05-performance/                       # Modelo de carga, observabilidad y resultados k6
+│   ├── 06-cicd/                              # Diagrama de pipelines, gates y permisos
+│   ├── 07-resilience/                        # Matriz de experimentos de resiliencia y brechas
+│   ├── FINAL-REVIEW.md                       # Auditoría independiente de entregables
+│   └── FINAL-REPORT.md                       # Reporte ejecutivo final y checklist humano
 ├── scripts/
-│   ├── detect-changes.js                     # Selección Path-based por servicio para deploy.yml
+│   ├── validate-syntax.js                    # Verificación sintáctica node --check de src/, public/ y scripts/
+│   ├── detect-changes.js                     # Selección Path-based por servicio y k6_scenario para deploy.yml
 │   ├── render-deploy-summary.js              # Reporte consolidado en $GITHUB_STEP_SUMMARY + Quality Gate
-│   ├── run-k6.js                             # Runner multiplataforma de k6 con stack aislado automático
+│   ├── run-k6.js                             # Runner multiplataforma k6 con stack aislado y guarda local
 │   └── summarize-results.js                  # Resumen Markdown/JSON de casos ejecutados en Playwright
 ├── tests/
-│   ├── helpers/cluster.js                    # Aislamiento estricto por proceso/puerto efímero y proxy Pact
+│   ├── helpers/cluster.js                    # Aislamiento en puertos efímeros, spy, proxy Pact y proxy de fallos
 │   ├── integration/booking-inventory.integration.spec.js
 │   ├── contract/booking-inventory.contract.spec.js
-│   ├── ui/reserva360.ui.spec.js
+│   ├── ui/
+│   │   ├── pages/reserva360.page.js          # Page Object Model con locators accesibles
+│   │   └── reserva360.ui.spec.js
 │   └── perf/k6/
-│       ├── common.js                         # Flujo compartido, métricas GET vs POST y resumen automático
+│       ├── common.js                         # Flujo compartido, métricas GET vs POST y resumen con estado
 │       ├── smoke.js                          # 1 VU / 1 min
 │       ├── load.js                           # Ramp-up 20 VUs / 6 min
 │       ├── stress.js                         # Escalones hasta 50 VUs / 9 min
@@ -80,9 +94,9 @@ npm start
   * `<TIPO>`: `INT` (Integración), `CTR` (Contrato), `E2E` (UI End-to-End)
   * `C<N>`: número de caso (`C1`, `C2`, …)
 * **Tags en un único lugar (`{ tag: [...] }`):**
-  1. **ID único:** `@TC-INT-C1`..`@TC-INT-C6`, `@TC-CTR-C1`..`@TC-CTR-C5`, `@TC-E2E-C1`..`@TC-E2E-C5`
+  1. **ID único:** `@TC-INT-C1`..`@TC-INT-C8`, `@TC-CTR-C1`..`@TC-CTR-C6`, `@TC-E2E-C1`..`@TC-E2E-C5`
   2. **Servicio / dominio:** `@inventory`, `@booking`, `@gateway`
-  3. **Tipo / prioridad:** `@smoke`, `@regression`, `@critical`, `@negative`, `@integration`, `@contract`, `@ui`
+  3. **Tipo / prioridad:** `@smoke`, `@regression`, `@critical`, `@negative`, `@resilience`, `@integration`, `@contract`, `@ui`
 
 | Caso de prueba | Suite | Tag ID | Servicios | Tipo / Prioridad |
 | :--- | :---: | :---: | :--- | :--- |
@@ -92,11 +106,14 @@ npm start
 | `TC-INT-C4-Rechazo 400 por datos inválidos sin invocar a Inventory API` | Integración | `@TC-INT-C4` | `@booking` | `@regression`, `@negative` |
 | `TC-INT-C5-Respuesta 503 controlada ante fallo de Inventory API sin confirmar reserva` | Integración | `@TC-INT-C5` | `@booking`, `@inventory` | `@critical`, `@negative` |
 | `TC-INT-C6-Control de doble intento concurrente sobre la misma habitación` | Integración | `@TC-INT-C6` | `@booking`, `@inventory` | `@critical`, `@regression` |
+| `TC-INT-C7-Recuperación controlada de Booking API tras fallo transitorio 5xx de Inventory API` | Integración | `@TC-INT-C7` | `@booking`, `@inventory` | `@resilience`, `@regression` |
+| `TC-INT-C8-Degradación 503 y recuperación del Gateway ante caída de Booking API` | Integración | `@TC-INT-C8` | `@gateway`, `@booking` | `@resilience`, `@regression` |
 | `TC-CTR-C1-Contrato de consulta de disponibilidad exitosa 200` | Contrato | `@TC-CTR-C1` | `@booking`, `@inventory` | `@smoke` |
 | `TC-CTR-C2-Contrato de habitación inexistente 404 y estructura de error` | Contrato | `@TC-CTR-C2` | `@booking`, `@inventory` | `@regression`, `@negative` |
 | `TC-CTR-C3-Contrato de habitación no disponible o conflicto al reservar 409` | Contrato | `@TC-CTR-C3` | `@booking`, `@inventory` | `@regression`, `@negative` |
 | `TC-CTR-C4-Contrato de solicitud de reserva de inventario exitosa 200` | Contrato | `@TC-CTR-C4` | `@booking`, `@inventory` | `@smoke`, `@critical` |
 | `TC-CTR-C5-Contrato de respuesta de error del proveedor y estructura estable` | Contrato | `@TC-CTR-C5` | `@booking`, `@inventory` | `@regression`, `@negative` |
+| `TC-CTR-C6-Detección de ruptura de contrato incompatible por el verificador Pact` | Contrato | `@TC-CTR-C6` | `@booking`, `@inventory` | `@negative`, `@regression` |
 | `TC-E2E-C1-Carga de pantalla y presentación de habitaciones disponibles` | UI E2E | `@TC-E2E-C1` | `@inventory`, `@gateway` | `@smoke` |
 | `TC-E2E-C2-Bloqueo de selección para habitación no disponible R103` | UI E2E | `@TC-E2E-C2` | `@inventory`, `@gateway` | `@regression`, `@negative` |
 | `TC-E2E-C3-Registro de reserva válida y mensaje de confirmación` | UI E2E | `@TC-E2E-C3` | `@booking`, `@gateway` | `@smoke`, `@critical` |
@@ -108,13 +125,17 @@ npm start
 ## 5. Ejecución de pruebas automatizadas
 
 ```bash
-# Ejecutar todas las suites funcionales (Integración + Contrato + UI)
+# Validar sintaxis JS de la aplicación y scripts
+npm run validate
+
+# Ejecutar todas las suites funcionales (19 casos: Integración + Contrato + UI)
 npm test
 
-# Ejecutar por nivel
+# Ejecutar por nivel o enfoque
 npm run test:integration
 npm run test:contract
 npm run test:ui
+npm run test:resilience
 
 # Ejecutar por servicio o prioridad usando tags
 npm run test:smoke
@@ -123,9 +144,9 @@ npm run test:booking
 npm run test:gateway
 
 # Ejecutar un único caso de prueba de forma independiente por su Tag ID
-npx playwright test --grep "@TC-INT-C4"
-npx playwright test --grep "@TC-CTR-C2"
-npx playwright test --grep "@TC-E2E-C3"
+npx playwright test --grep "@TC-INT-C7"
+npx playwright test --grep "@TC-CTR-C6"
+npx playwright test --grep "@TC-E2E-C5"
 
 # Abrir el último reporte HTML de Playwright
 npx playwright show-report
@@ -142,14 +163,14 @@ npm run perf:stress
 npm run perf:spike
 ```
 
-Los resultados JSON y tablas Markdown se generan automáticamente en `artifacts/k6/`. El detalle metodológico se documenta en `doc/performance-report.md`.
+Los resultados JSON y tablas Markdown se generan automáticamente en `artifacts/k6/`. El detalle metodológico y los resultados observados se documentan en `doc/performance-report.md`.
 
 ---
 
 ## 7. Pipelines CI/CD en GitHub Actions
 
 1. **Pipeline de QA (`.github/workflows/qa-tests.yml`):**
-   * Ejecución manual (`workflow_dispatch`) para seleccionar suite (`all`, `integration`, `contract`, `ui`, `none`), filtrar por tag/ID puntual (`@TC-E2E-C3`, `@TC-INT-C1`, `@booking`, `@smoke`) y lanzar escenarios k6 **opcionales bajo demanda** (`smoke`, `load`, `stress`, `spike`).
+   * Ejecución manual (`workflow_dispatch`) para seleccionar suite (`all`, `integration`, `contract`, `ui`, `none`), filtrar por tag/ID puntual (`@TC-E2E-C3`, `@TC-INT-C7`, `@resilience`, `@smoke`) y lanzar escenarios k6 opcionales bajo demanda (`smoke`, `load`, `stress`, `spike`).
 2. **Pipeline de Despliegue (`.github/workflows/deploy.yml`):**
-   * Se ejecuta en `pull_request` y `push` hacia `main` (además de manual).
-   * Aplica **Path-based testing** separando jobs por servicio (`inventory-service`, `booking-service`, `gateway-ui-service`), reutiliza workflows/composite actions, consolida en `$GITHUB_STEP_SUMMARY` el listado exacto de casos ejecutados por servicio, aplica los **Quality Gates** y habilita el job `deploy-demo` únicamente si todos los controles requeridos aprueban.
+   * Se ejecuta en `pull_request` y `push` hacia `main` (además de manual, con `deploy_demo: false` por defecto).
+   * Aplica **Path-based testing** (`scripts/detect-changes.js`) separando jobs por servicio (`inventory-integration`, `booking-integration`, `service-contracts`, `gateway-ui`), ejecuta automáticamente `k6 smoke` en PR/`main`, consolida en `$GITHUB_STEP_SUMMARY` los casos ejecutados, aplica los **Quality Gates** (fallando si algún job falla o si se ejecutan 0 casos funcionales) y habilita `deploy-demo` únicamente cuando todos los controles requeridos aprueban.

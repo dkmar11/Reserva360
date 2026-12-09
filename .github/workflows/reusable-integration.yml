@@ -1,5 +1,8 @@
 name: "Reusable – Integration / API Tests"
 
+permissions:
+  contents: read
+
 on:
   workflow_call:
     inputs:

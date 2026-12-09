@@ -31,6 +31,16 @@ async function main() {
       baseUrl = stack.gatewayUrl;
       console.log(`[run-k6] Servicios listos en ${baseUrl}`);
     } else {
+      const parsedUrl = new URL(baseUrl);
+      const isLocalTarget =
+        parsedUrl.hostname === "localhost" ||
+        parsedUrl.hostname === "127.0.0.1" ||
+        parsedUrl.hostname === "::1";
+      if (!isLocalTarget && process.env.ALLOW_REMOTE_TARGET !== "true") {
+        throw new Error(
+          `Target no autorizado para pruebas de carga (${baseUrl}). Usa localhost/127.0.0.1 o define ALLOW_REMOTE_TARGET=true explícitamente.`
+        );
+      }
       console.log(`[run-k6] Usando servicios pre-iniciados en ${baseUrl}`);
     }
 

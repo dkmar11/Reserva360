@@ -1,3 +1,5 @@
+process.env.PACT_DO_NOT_TRACK = "true";
+
 const fs = require("fs");
 const path = require("path");
 const { test, expect } = require("@playwright/test");
@@ -397,6 +399,52 @@ test.describe("Contratos Consumidor-Proveedor: Booking API -> Inventory API", ()
           await booking.stop();
         }
       });
+    }
+  );
+
+  test(
+    "TC-CTR-C6-Detección de ruptura de contrato incompatible por el verificador Pact",
+    {
+      tag: ["@TC-CTR-C6", "@booking", "@inventory", "@negative", "@regression", "@contract"]
+    },
+    async () => {
+      const pactDir = preparePactDir("tc-ctr-c6-breaking-change-detection");
+      const stateName = "la habitación R101 existe y está disponible";
+
+      const incompatiblePact = new PactV3({
+        consumer: "BookingAPI",
+        provider: "InventoryAPI",
+        dir: pactDir,
+        logLevel: "error"
+      });
+
+      incompatiblePact
+        .given(stateName)
+        .uponReceiving("una expectativa incompatible que exige campos renombrados no provistos por Inventory API")
+        .withRequest({
+          method: "GET",
+          path: "/rooms/R101/availability"
+        })
+        .willRespondWith({
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+          body: {
+            habitacionId: like("R101"),
+            status: "AVAILABLE"
+          }
+        });
+
+      await incompatiblePact.executeTest(async mockServer => {
+        const res = await fetch(`${mockServer.url}/rooms/R101/availability`);
+        expect(res.status).toBe(200);
+        const body = await res.json();
+        expect(body).toEqual({
+          habitacionId: "R101",
+          status: "AVAILABLE"
+        });
+      });
+
+      await expect(verifyAgainstRealInventory(pactDir, [stateName])).rejects.toThrow();
     }
   );
 });

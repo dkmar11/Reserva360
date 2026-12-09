@@ -1,5 +1,8 @@
 name: "CI/CD – Validación por Servicio y Despliegue"
 
+permissions:
+  contents: read
+
 on:
   pull_request:
     branches:
@@ -29,16 +32,18 @@ on:
         description: "Escenario de rendimiento k6 opcional bajo demanda"
         required: true
         type: choice
-        default: "none"
+        default: "smoke"
         options:
           - none
           - smoke
           - load
+          - stress
+          - spike
       deploy_demo:
         description: "Ejecutar etapa de despliegue a entorno demo tras superar Quality Gates"
         required: false
         type: boolean
-        default: true
+        default: false
 
 jobs:
   detect-changes:
@@ -53,6 +58,7 @@ jobs:
       booking_grep: ${{ steps.filter.outputs.booking_grep }}
       contract_grep: ${{ steps.filter.outputs.contract_grep }}
       ui_grep: ${{ steps.filter.outputs.ui_grep }}
+      k6_scenario: ${{ steps.filter.outputs.k6_scenario }}
       scope_reason: ${{ steps.filter.outputs.scope_reason }}
     steps:
       - name: Checkout con historial git
@@ -66,6 +72,7 @@ jobs:
         env:
           INPUT_TARGET_SCOPE: ${{ inputs.target_scope || 'auto-by-changes' }}
           INPUT_GREP_FILTER: ${{ inputs.grep_filter || '' }}
+          INPUT_K6_SCENARIO: ${{ inputs.k6_scenario || '' }}
         run: node scripts/detect-changes.js
 
   inventory-integration:
@@ -76,6 +83,7 @@ jobs:
       suite_label: "Integración / API – Servicio Inventory"
       summary_slug: "inventory-integration"
       grep_filter: ${{ needs.detect-changes.outputs.inventory_grep }}
+      pass_with_no_tests: ${{ inputs.grep_filter != '' }}
 
   booking-integration:
     if: needs.detect-changes.outputs.run_booking == 'true'
@@ -85,6 +93,7 @@ jobs:
       suite_label: "Integración / API – Servicio Booking"
       summary_slug: "booking-integration"
       grep_filter: ${{ needs.detect-changes.outputs.booking_grep }}
+      pass_with_no_tests: ${{ inputs.grep_filter != '' }}
 
   service-contracts:
     if: needs.detect-changes.outputs.run_contracts == 'true'
@@ -94,6 +103,7 @@ jobs:
       suite_label: "Contratos Consumidor-Proveedor (Booking <-> Inventory)"
       summary_slug: "contracts"
       grep_filter: ${{ needs.detect-changes.outputs.contract_grep }}
+      pass_with_no_tests: ${{ inputs.grep_filter != '' }}
 
   gateway-ui:
     if: needs.detect-changes.outputs.run_gateway_ui == 'true'
@@ -103,12 +113,14 @@ jobs:
       suite_label: "UI End-to-End – Frontend & Gateway"
       summary_slug: "gateway-ui"
       grep_filter: ${{ needs.detect-changes.outputs.ui_grep }}
+      pass_with_no_tests: ${{ inputs.grep_filter != '' }}
 
   performance-on-demand:
-    if: ${{ inputs.k6_scenario != '' && inputs.k6_scenario != 'none' }}
+    needs: [detect-changes]
+    if: ${{ needs.detect-changes.outputs.k6_scenario != '' && needs.detect-changes.outputs.k6_scenario != 'none' }}
     uses: ./.github/workflows/reusable-k6.yml
     with:
-      scenario: ${{ inputs.k6_scenario }}
+      scenario: ${{ needs.detect-changes.outputs.k6_scenario }}
 
   quality-gates:
     name: "Quality Gates & Resumen Consolidado"
@@ -136,7 +148,7 @@ jobs:
         shell: bash
         env:
           SCOPE_REASON: ${{ needs.detect-changes.outputs.scope_reason }}
-          K6_SCENARIO: ${{ inputs.k6_scenario || 'none' }}
+          K6_SCENARIO: ${{ needs.detect-changes.outputs.k6_scenario || 'none' }}
           RESULT_INVENTORY: ${{ needs.inventory-integration.result }}
           RESULT_BOOKING: ${{ needs.booking-integration.result }}
           RESULT_CONTRACTS: ${{ needs.service-contracts.result }}
@@ -169,7 +181,7 @@ jobs:
       - name: Verificación Smoke Post-Despliegue
         shell: bash
         run: |
-          curl -fsS http://localhost:3000/api/health
+          curl -fsS http://localhost:3000/api/health | grep -q '"UP"'
           curl -fsS http://localhost:3000/api/inventory/rooms
           curl -fsS http://localhost:3000/api/bookings/bookings
 
@@ -177,7 +189,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p artifacts/release
-          tar -czf "artifacts/release/reserva360-release-${GITHUB_SHA:0:7}.tar.gz" src public package.json README.md
+          tar -czf "artifacts/release/reserva360-release-${GITHUB_SHA:0:7}.tar.gz" src public package.json package-lock.json README.md
 
       - name: Publicar paquete de despliegue validado
         uses: actions/upload-artifact@v4

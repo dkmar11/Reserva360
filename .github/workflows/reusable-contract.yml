@@ -1,5 +1,8 @@
 name: "Reusable – Contract Tests (Pact)"
 
+permissions:
+  contents: read
+
 on:
   workflow_call:
     inputs:

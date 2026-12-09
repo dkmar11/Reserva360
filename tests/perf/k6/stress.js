@@ -5,13 +5,21 @@ import { executeUserFlow, buildSummary } from "./common.js";
  * Propósito: identificar el punto de degradación de latencia y los límites del entorno en memoria.
  */
 export const options = {
-  stages: [
-    { duration: "2m", target: 15 },
-    { duration: "2m", target: 30 },
-    { duration: "2m", target: 50 },
-    { duration: "2m", target: 50 },
-    { duration: "1m", target: 0 }
-  ],
+  scenarios: {
+    stress: {
+      executor: "ramping-vus",
+      startVUs: 0,
+      stages: [
+        { duration: "2m", target: 15 },
+        { duration: "2m", target: 30 },
+        { duration: "2m", target: 50 },
+        { duration: "2m", target: 50 },
+        { duration: "1m", target: 0 }
+      ],
+      gracefulRampDown: "10s",
+      gracefulStop: "10s"
+    }
+  },
   thresholds: {
     http_req_failed: ["rate<0.05"],
     "http_req_duration{type:read}": ["p(95)<1500"],
@@ -25,5 +33,10 @@ export default function () {
 }
 
 export function handleSummary(data) {
-  return buildSummary("stress", data);
+  return buildSummary("stress", data, {
+    failedPct: "< 5.00%",
+    readP95: "< 1500 ms",
+    bookingP95: "< 2500 ms",
+    checksPct: "> 95.00%"
+  });
 }

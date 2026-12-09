@@ -38,6 +38,7 @@ function main() {
   const baseRef = process.env.GITHUB_BASE_REF || "";
   const targetScope = process.env.INPUT_TARGET_SCOPE || "auto-by-changes";
   const customGrep = (process.env.INPUT_GREP_FILTER || "").trim();
+  const inputK6Scenario = (process.env.INPUT_K6_SCENARIO || "").trim();
 
   let runInventory = false;
   let runBooking = false;
@@ -48,6 +49,10 @@ function main() {
   let contractGrep = "@contract";
   let uiGrep = "@ui";
   let reason = "";
+
+  const isPrOrMain =
+    eventName === "pull_request" || (eventName === "push" && refName === "main");
+  const k6Scenario = isPrOrMain ? "smoke" : inputK6Scenario || "none";
 
   if (targetScope === "all-services" || (eventName === "push" && refName === "main")) {
     runInventory = true;
@@ -80,6 +85,8 @@ function main() {
           f === "package.json" ||
           f === "package-lock.json" ||
           f === "playwright.config.js" ||
+          f === "src/dev.js" ||
+          f.startsWith("scripts/") ||
           f.startsWith(".github/") ||
           f.startsWith("tests/helpers/")
       );
@@ -115,8 +122,24 @@ function main() {
         inventoryGrep = "@smoke";
         contractGrep = "@smoke";
         uiGrep = "@smoke";
-        reason = "Sin cambios directos en servicios: ejecución de red de seguridad (@smoke en Integración, Contratos y UI)";
+        reason =
+          "Sin cambios directos en servicios: ejecución de red de seguridad (@smoke en Integración, Contratos y UI)";
       } else {
+        if (!runGatewayUi) {
+          runGatewayUi = true;
+          uiGrep = "@smoke";
+        }
+        if (!runInventory && !runBooking) {
+          runBooking = true;
+          bookingGrep = "@smoke";
+        }
+        if (runContracts && !touchesContracts) {
+          if (touchesInventory && !touchesBooking) {
+            contractGrep = "@inventory";
+          } else if (touchesBooking && !touchesInventory) {
+            contractGrep = "@booking";
+          }
+        }
         const affected = [
           runInventory ? "inventory-integration" : null,
           runBooking ? "booking-integration" : null,
@@ -146,6 +169,7 @@ function main() {
   writeOutput("booking_grep", bookingGrep);
   writeOutput("contract_grep", contractGrep);
   writeOutput("ui_grep", uiGrep);
+  writeOutput("k6_scenario", k6Scenario);
   writeOutput("scope_reason", reason);
 }
 

@@ -1,5 +1,8 @@
 name: "Reusable – k6 Performance"
 
+permissions:
+  contents: read
+
 on:
   workflow_call:
     inputs:

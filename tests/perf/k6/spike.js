@@ -5,13 +5,21 @@ import { executeUserFlow, buildSummary } from "./common.js";
  * Propósito: observar la reacción ante un pico abrupto de tráfico y la recuperación posterior.
  */
 export const options = {
-  stages: [
-    { duration: "30s", target: 5 },
-    { duration: "30s", target: 40 },
-    { duration: "1m30s", target: 40 },
-    { duration: "1m", target: 5 },
-    { duration: "30s", target: 0 }
-  ],
+  scenarios: {
+    spike: {
+      executor: "ramping-vus",
+      startVUs: 0,
+      stages: [
+        { duration: "30s", target: 5 },
+        { duration: "30s", target: 40 },
+        { duration: "1m30s", target: 40 },
+        { duration: "1m", target: 5 },
+        { duration: "30s", target: 0 }
+      ],
+      gracefulRampDown: "10s",
+      gracefulStop: "10s"
+    }
+  },
   thresholds: {
     http_req_failed: ["rate<0.02"],
     "http_req_duration{type:read}": ["p(95)<1200"],
@@ -25,5 +33,10 @@ export default function () {
 }
 
 export function handleSummary(data) {
-  return buildSummary("spike", data);
+  return buildSummary("spike", data, {
+    failedPct: "< 2.00%",
+    readP95: "< 1200 ms",
+    bookingP95: "< 2000 ms",
+    checksPct: "> 98.00%"
+  });
 }

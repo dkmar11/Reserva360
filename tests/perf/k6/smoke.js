@@ -5,8 +5,14 @@ import { executeUserFlow, buildSummary, STANDARD_THRESHOLDS } from "./common.js"
  * Propósito: comprobar que los scripts k6 y los endpoints principales responden sin errores técnicos.
  */
 export const options = {
-  vus: 1,
-  duration: "1m",
+  scenarios: {
+    smoke: {
+      executor: "constant-vus",
+      vus: 1,
+      duration: "1m",
+      gracefulStop: "10s"
+    }
+  },
   thresholds: STANDARD_THRESHOLDS
 };
 

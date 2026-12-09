@@ -1,5 +1,6 @@
 const { test: base, expect } = require("@playwright/test");
 const { startFullStack } = require("../helpers/cluster");
+const { Reserva360Page } = require("./pages/reserva360.page");
 
 /**
  * Fixture de aislamiento estricto: levanta una instancia limpia de Inventory + Booking + Gateway
@@ -28,24 +29,28 @@ test.describe("Flujos críticos End-to-End en UI – Reserva360", () => {
       tag: ["@TC-E2E-C1", "@inventory", "@gateway", "@smoke", "@ui"]
     },
     async ({ page, appUrl }) => {
-      await page.goto(appUrl);
+      const ui = new Reserva360Page(page);
+      await ui.goto(appUrl);
+      await ui.expectOperational();
 
-      await expect(page.locator("#system-status")).toHaveText("Servicios operativos");
+      await expect(ui.roomCards).toHaveCount(3);
 
-      const roomCards = page.locator("#room-list article.room");
-      await expect(roomCards).toHaveCount(3);
-
-      const roomR101 = roomCards.filter({ hasText: "R101" });
+      const roomR101 = ui.roomCard("R101");
       await expect(roomR101.getByRole("heading", { name: "Suite Andina" })).toBeVisible();
-      await expect(roomR101.locator(".pill")).toHaveText("Disponible");
+      await expect(roomR101.getByText("$120 / noche")).toBeVisible();
+      await expect(roomR101.getByText("Disponible", { exact: true })).toBeVisible();
 
-      const roomR102 = roomCards.filter({ hasText: "R102" });
+      const roomR102 = ui.roomCard("R102");
       await expect(roomR102.getByRole("heading", { name: "Habitación Ejecutiva" })).toBeVisible();
-      await expect(roomR102.locator(".pill")).toHaveText("Disponible");
+      await expect(roomR102.getByText("$85 / noche")).toBeVisible();
+      await expect(roomR102.getByText("Disponible", { exact: true })).toBeVisible();
 
-      const roomR103 = roomCards.filter({ hasText: "R103" });
+      const roomR103 = ui.roomCard("R103");
       await expect(roomR103.getByRole("heading", { name: "Habitación Familiar" })).toBeVisible();
-      await expect(roomR103.locator(".pill.off")).toHaveText("No disponible");
+      await expect(roomR103.getByText("$150 / noche")).toBeVisible();
+      await expect(roomR103.getByText("No disponible", { exact: true })).toBeVisible();
+
+      await expect(ui.bookingList).toHaveText("Todavía no hay reservas.");
     }
   );
 
@@ -55,14 +60,13 @@ test.describe("Flujos críticos End-to-End en UI – Reserva360", () => {
       tag: ["@TC-E2E-C2", "@inventory", "@gateway", "@regression", "@negative", "@ui"]
     },
     async ({ page, appUrl }) => {
-      await page.goto(appUrl);
-      await expect(page.locator("#system-status")).toHaveText("Servicios operativos");
+      const ui = new Reserva360Page(page);
+      await ui.goto(appUrl);
+      await ui.expectOperational();
 
-      const roomSelect = page.getByLabel("Habitación");
-      const optionValues = await roomSelect.locator("option").evaluateAll(options =>
-        options.map(opt => opt.value)
-      );
+      await expect(ui.roomCard("R103").getByText("No disponible", { exact: true })).toBeVisible();
 
+      const optionValues = await ui.getSelectableRoomValues();
       expect(optionValues).toEqual(["", "R101", "R102"]);
       expect(optionValues).not.toContain("R103");
     }
@@ -74,17 +78,19 @@ test.describe("Flujos críticos End-to-End en UI – Reserva360", () => {
       tag: ["@TC-E2E-C3", "@booking", "@gateway", "@smoke", "@critical", "@ui"]
     },
     async ({ page, appUrl }) => {
-      await page.goto(appUrl);
-      await expect(page.locator("#system-status")).toHaveText("Servicios operativos");
+      const ui = new Reserva360Page(page);
+      await ui.goto(appUrl);
+      await ui.expectOperational();
 
-      await page.getByLabel("Nombre del huésped").fill("Ana Pérez");
-      await page.getByLabel("Habitación").selectOption("R101");
-      await page.getByLabel("Noches").fill("3");
-      await page.getByRole("button", { name: "Confirmar reserva" }).click();
+      await ui.createBooking({
+        customerName: "Ana Pérez",
+        roomId: "R101",
+        nights: 3
+      });
 
-      await expect(page.locator("#message")).toHaveText(
-        "Reserva B0001 confirmada correctamente."
-      );
+      await expect(ui.feedbackMessage).toHaveText("Reserva B0001 confirmada correctamente.");
+      await expect(ui.customerNameInput).toHaveValue("");
+      await expect(ui.nightsInput).toHaveValue("2");
     }
   );
 
@@ -94,27 +100,28 @@ test.describe("Flujos críticos End-to-End en UI – Reserva360", () => {
       tag: ["@TC-E2E-C4", "@booking", "@gateway", "@regression", "@negative", "@ui"]
     },
     async ({ page, appUrl }) => {
-      await page.goto(appUrl);
-      await expect(page.locator("#system-status")).toHaveText("Servicios operativos");
+      const ui = new Reserva360Page(page);
+      await ui.goto(appUrl);
+      await ui.expectOperational();
 
       // 1. Intento incompleto (sin nombre ni habitación): validación nativa HTML5 bloquea el envío
-      const customerInput = page.getByLabel("Nombre del huésped");
-      await page.getByRole("button", { name: "Confirmar reserva" }).click();
+      await ui.submitButton.click();
 
-      const validationMsg = await customerInput.evaluate(el => el.validationMessage);
+      const validationMsg = await ui.customerNameInput.evaluate(el => el.validationMessage);
       expect(validationMsg.length).toBeGreaterThan(0);
-      await expect(page.locator("#booking-list")).toHaveText("Todavía no hay reservas.");
+      await expect(ui.bookingList).toHaveText("Todavía no hay reservas.");
 
       // 2. Intento con espacios en blanco ("   "): supera longitud mínima en HTML pero muestra validación clara del backend
-      await customerInput.fill("   ");
-      await page.getByLabel("Habitación").selectOption("R101");
-      await page.getByLabel("Noches").fill("2");
-      await page.getByRole("button", { name: "Confirmar reserva" }).click();
+      await ui.createBooking({
+        customerName: "   ",
+        roomId: "R101",
+        nights: 2
+      });
 
-      await expect(page.locator("#message")).toHaveText(
+      await expect(ui.feedbackMessage).toHaveText(
         "customerName, roomId y nights (1-30) son obligatorios"
       );
-      await expect(page.locator("#booking-list")).toHaveText("Todavía no hay reservas.");
+      await expect(ui.bookingList).toHaveText("Todavía no hay reservas.");
     }
   );
 
@@ -124,37 +131,33 @@ test.describe("Flujos críticos End-to-End en UI – Reserva360", () => {
       tag: ["@TC-E2E-C5", "@booking", "@inventory", "@gateway", "@critical", "@regression", "@ui"]
     },
     async ({ page, appUrl }) => {
-      await page.goto(appUrl);
-      await expect(page.locator("#system-status")).toHaveText("Servicios operativos");
+      const ui = new Reserva360Page(page);
+      await ui.goto(appUrl);
+      await ui.expectOperational();
 
-      await page.getByLabel("Nombre del huésped").fill("Elena Ríos");
-      await page.getByLabel("Habitación").selectOption("R101");
-      await page.getByLabel("Noches").fill("2");
-      await page.getByRole("button", { name: "Confirmar reserva" }).click();
+      await ui.createBooking({
+        customerName: "Elena Ríos",
+        roomId: "R101",
+        nights: 2
+      });
 
-      await expect(page.locator("#message")).toHaveText(
-        "Reserva B0001 confirmada correctamente."
-      );
+      await expect(ui.feedbackMessage).toHaveText("Reserva B0001 confirmada correctamente.");
 
       // La tarjeta de R101 pasa a "No disponible"
-      const roomR101 = page.locator("#room-list article.room").filter({ hasText: "R101" });
-      await expect(roomR101.locator(".pill.off")).toHaveText("No disponible");
+      const roomR101 = ui.roomCard("R101");
+      await expect(roomR101.getByText("No disponible", { exact: true })).toBeVisible();
 
       // R101 desaparece del selector de nuevas reservas
-      const remainingOptions = await page
-        .getByLabel("Habitación")
-        .locator("option")
-        .evaluateAll(options => options.map(opt => opt.value));
+      const remainingOptions = await ui.getSelectableRoomValues();
       expect(remainingOptions).toEqual(["", "R102"]);
 
       // La reserva confirmada se muestra en el listado inferior
-      const bookingRow = page.locator("#booking-list .booking-row");
-      await expect(bookingRow).toHaveCount(1);
-      await expect(bookingRow).toContainText("B0001");
-      await expect(bookingRow).toContainText("Elena Ríos");
-      await expect(bookingRow).toContainText("R101");
-      await expect(bookingRow).toContainText("2 noches");
-      await expect(bookingRow).toContainText("CONFIRMED");
+      await expect(ui.bookingRows).toHaveCount(1);
+      await expect(ui.bookingRows).toContainText("B0001");
+      await expect(ui.bookingRows).toContainText("Elena Ríos");
+      await expect(ui.bookingRows).toContainText("R101");
+      await expect(ui.bookingRows).toContainText("2 noches");
+      await expect(ui.bookingRows).toContainText("CONFIRMED");
     }
   );
 });

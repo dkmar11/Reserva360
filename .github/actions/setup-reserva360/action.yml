@@ -22,6 +22,7 @@ runs:
       uses: actions/setup-node@v4
       with:
         node-version: ${{ inputs.node-version }}
+        cache: "npm"
 
     - name: Instalar dependencias del proyecto
       shell: bash
@@ -31,6 +32,10 @@ runs:
         else
           npm install
         fi
+
+    - name: Validar sintaxis de la aplicación
+      shell: bash
+      run: npm run validate
 
     - name: Instalar Chromium para pruebas UI en Playwright
       if: inputs.install-browsers == 'true'
