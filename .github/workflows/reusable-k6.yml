@@ -37,6 +37,14 @@ jobs:
         run: |
           node scripts/run-k6.js "$SCENARIO"
 
+      - name: Generar resumen de rendimiento k6 ($GITHUB_STEP_SUMMARY)
+        if: always()
+        shell: bash
+        env:
+          SCENARIO: ${{ inputs.scenario }}
+        run: |
+          node scripts/summarize-k6.js "$SCENARIO"
+
       - name: Publicar resultados y resumen k6 como artifacts
         if: always()
         uses: actions/upload-artifact@v4
@@ -44,6 +52,7 @@ jobs:
           name: summary-meta-k6-${{ inputs.scenario }}
           path: |
             artifacts/k6/
+            artifacts/summaries/k6-${{ inputs.scenario }}.json
             logs/
           if-no-files-found: ignore
           retention-days: 14

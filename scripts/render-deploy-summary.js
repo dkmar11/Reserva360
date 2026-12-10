@@ -36,19 +36,20 @@ function main() {
   );
   const k6MarkdownFiles = findFilesRecursive(summariesRoot, p => p.endsWith("-summary.md"));
 
-  const serviceSummaries = summaryFiles
+  const allMetaJson = summaryFiles
     .map(file => {
       try {
-        const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
-        if (parsed && typeof parsed.slug === "string" && Array.isArray(parsed.cases)) {
-          return parsed;
-        }
-        return null;
+        return JSON.parse(fs.readFileSync(file, "utf8"));
       } catch (_e) {
         return null;
       }
     })
     .filter(Boolean);
+
+  const serviceSummaries = allMetaJson.filter(
+    parsed => typeof parsed.slug === "string" && Array.isArray(parsed.cases)
+  );
+  const k6Meta = allMetaJson.find(parsed => parsed.kind === "k6") || null;
 
   const ranFunctionalJobs = [
     gateResults.inventory,
@@ -96,7 +97,7 @@ function main() {
   }
 
   lines.push(
-    `| Rendimiento k6 (\`${k6Scenario}\`) | ${statusBadge(gateResults.performance)} | - | - | - | \`${k6Scenario === "none" ? "Opcional (no solicitado)" : k6Scenario}\` |`
+    `| Rendimiento k6 (\`${k6Scenario}\`) | ${statusBadge(gateResults.performance)} | ${k6Meta ? k6Meta.total : "-"} | ${k6Meta ? k6Meta.passed : "-"} | ${k6Meta ? k6Meta.failed : "-"} | \`${k6Scenario === "none" ? "Opcional (no solicitado)" : k6Scenario}\` |`
   );
   lines.push("");
 

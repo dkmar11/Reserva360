@@ -59,12 +59,6 @@ async function main() {
       child.on("close", code => resolve(code ?? 1));
     });
 
-    const summaryMdPath = path.join(artifactsDir, `${scenario}-summary.md`);
-    if (process.env.GITHUB_STEP_SUMMARY && fs.existsSync(summaryMdPath)) {
-      const md = fs.readFileSync(summaryMdPath, "utf8");
-      fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${md}\n`, "utf8");
-    }
-
     process.exitCode = exitCode;
   } finally {
     if (stack) {
