@@ -13,6 +13,8 @@
     "test": "playwright test",
     "test:integration": "playwright test --project=integration",
     "test:contract": "playwright test --project=contract",
+    "test:contract:consumer": "playwright test --project=contract --grep \"@consumer\"",
+    "test:contract:provider": "playwright test --project=contract --grep \"@provider\"",
     "test:ui": "playwright test --project=ui",
     "test:resilience": "playwright test --grep \"@resilience\"",
     "test:smoke": "playwright test --grep \"@smoke\"",

@@ -1,73 +1,25 @@
 process.env.PACT_DO_NOT_TRACK = "true";
 
-const fs = require("fs");
-const path = require("path");
 const { test, expect } = require("@playwright/test");
-const { PactV3, MatchersV3, Verifier } = require("@pact-foundation/pact");
-const { startBooking, startResettableInventoryProxy } = require("../helpers/cluster");
+const { PactV3, MatchersV3 } = require("@pact-foundation/pact");
+const { startBooking } = require("../../helpers/cluster");
+const { CONTRACT_STATES, preparePactDir } = require("../pact-helpers");
 
 const { like, boolean, regex } = MatchersV3;
-const PACTS_BASE_DIR = path.resolve(__dirname, "..", "..", "pacts");
 
 /**
- * Prepara un directorio limpio para generar el archivo Pact de un contrato específico,
- * garantizando independencia estricta (Test Isolation) al ejecutar contratos aislados o completos.
+ * Fase 1 – Contratos del Consumidor (BookingAPI -> InventoryAPI):
+ * Define las expectativas del consumidor contra el mock de Pact sin levantar Inventory API
+ * y genera los archivos JSON de contrato en pacts/ para su verificación posterior por el proveedor.
  */
-function preparePactDir(contractFolder) {
-  const dir = path.join(PACTS_BASE_DIR, contractFolder);
-  fs.rmSync(dir, { recursive: true, force: true });
-  fs.mkdirSync(dir, { recursive: true });
-  return dir;
-}
-
-/**
- * Resuelve la ruta exacta del archivo JSON generado por PactV3 en el directorio dado.
- */
-function resolvePactFile(pactDir) {
-  const file = fs.readdirSync(pactDir).find(name => name.endsWith(".json"));
-  if (!file) {
-    throw new Error(`No se encontró archivo de contrato Pact en ${pactDir}`);
-  }
-  return path.join(pactDir, file);
-}
-
-/**
- * Verifica el contrato generado contra el proveedor real (Inventory API)
- * restableciendo su estado en memoria antes de cada interacción.
- */
-async function verifyAgainstRealInventory(pactDir, states = []) {
-  const pactFile = resolvePactFile(pactDir);
-  const inventoryProxy = await startResettableInventoryProxy();
-
-  const stateHandlers = {};
-  for (const stateName of states) {
-    stateHandlers[stateName] = async () => {
-      await inventoryProxy.reset();
-    };
-  }
-
-  try {
-    await new Verifier({
-      provider: "InventoryAPI",
-      providerBaseUrl: inventoryProxy.url,
-      pactUrls: [pactFile],
-      logLevel: "warn",
-      stateHandlers
-    }).verifyProvider();
-  } finally {
-    await inventoryProxy.stop();
-  }
-}
-
-test.describe("Contratos Consumidor-Proveedor: Booking API -> Inventory API", () => {
+test.describe("Contratos Consumidor (Booking API -> Pact Mock)", () => {
   test(
     "TC-CTR-C1-Contrato de consulta de disponibilidad exitosa 200",
     {
-      tag: ["@TC-CTR-C1", "@booking", "@inventory", "@smoke", "@contract"]
+      tag: ["@TC-CTR-C1", "@booking", "@inventory", "@smoke", "@contract", "@consumer"]
     },
     async () => {
       const pactDir = preparePactDir("tc-ctr-c1-availability-200");
-      const stateName = "la habitación R101 existe y está disponible";
 
       const pact = new PactV3({
         consumer: "BookingAPI",
@@ -77,7 +29,7 @@ test.describe("Contratos Consumidor-Proveedor: Booking API -> Inventory API", ()
       });
 
       pact
-        .given(stateName)
+        .given(CONTRACT_STATES.C1_AVAILABLE)
         .uponReceiving("una consulta GET de disponibilidad para la habitación R101")
         .withRequest({
           method: "GET",
@@ -107,19 +59,16 @@ test.describe("Contratos Consumidor-Proveedor: Booking API -> Inventory API", ()
           checkedAt: expect.any(String)
         });
       });
-
-      await verifyAgainstRealInventory(pactDir, [stateName]);
     }
   );
 
   test(
     "TC-CTR-C2-Contrato de habitación inexistente 404 y estructura de error",
     {
-      tag: ["@TC-CTR-C2", "@booking", "@inventory", "@regression", "@negative", "@contract"]
+      tag: ["@TC-CTR-C2", "@booking", "@inventory", "@regression", "@negative", "@contract", "@consumer"]
     },
     async () => {
       const pactDir = preparePactDir("tc-ctr-c2-room-not-found-404");
-      const stateName = "la habitación R999 no existe en inventario";
 
       const pact = new PactV3({
         consumer: "BookingAPI",
@@ -129,7 +78,7 @@ test.describe("Contratos Consumidor-Proveedor: Booking API -> Inventory API", ()
       });
 
       pact
-        .given(stateName)
+        .given(CONTRACT_STATES.C2_NOT_FOUND)
         .uponReceiving("una consulta GET de disponibilidad para habitación inexistente R999")
         .withRequest({
           method: "GET",
@@ -166,19 +115,16 @@ test.describe("Contratos Consumidor-Proveedor: Booking API -> Inventory API", ()
           await booking.stop();
         }
       });
-
-      await verifyAgainstRealInventory(pactDir, [stateName]);
     }
   );
 
   test(
     "TC-CTR-C3-Contrato de habitación no disponible o conflicto al reservar 409",
     {
-      tag: ["@TC-CTR-C3", "@booking", "@inventory", "@regression", "@negative", "@contract"]
+      tag: ["@TC-CTR-C3", "@booking", "@inventory", "@regression", "@negative", "@contract", "@consumer"]
     },
     async () => {
       const pactDir = preparePactDir("tc-ctr-c3-reserve-conflict-409");
-      const stateName = "la habitación R103 no está disponible para reserva";
 
       const pact = new PactV3({
         consumer: "BookingAPI",
@@ -188,7 +134,7 @@ test.describe("Contratos Consumidor-Proveedor: Booking API -> Inventory API", ()
       });
 
       pact
-        .given(stateName)
+        .given(CONTRACT_STATES.C3_UNAVAILABLE)
         .uponReceiving("una solicitud POST para reservar la habitación no disponible R103")
         .withRequest({
           method: "POST",
@@ -219,20 +165,16 @@ test.describe("Contratos Consumidor-Proveedor: Booking API -> Inventory API", ()
           }
         });
       });
-
-      await verifyAgainstRealInventory(pactDir, [stateName]);
     }
   );
 
   test(
     "TC-CTR-C4-Contrato de solicitud de reserva de inventario exitosa 200",
     {
-      tag: ["@TC-CTR-C4", "@booking", "@inventory", "@smoke", "@critical", "@contract"]
+      tag: ["@TC-CTR-C4", "@booking", "@inventory", "@smoke", "@critical", "@contract", "@consumer"]
     },
     async () => {
       const pactDir = preparePactDir("tc-ctr-c4-reserve-success-200");
-      const stateCheck = "la habitación R101 está disponible para consulta previa";
-      const stateReserve = "la habitación R101 está disponible para ser reservada";
 
       const pact = new PactV3({
         consumer: "BookingAPI",
@@ -242,7 +184,7 @@ test.describe("Contratos Consumidor-Proveedor: Booking API -> Inventory API", ()
       });
 
       pact
-        .given(stateCheck)
+        .given(CONTRACT_STATES.C4_CHECK_AVAILABLE)
         .uponReceiving("la verificación previa de disponibilidad de R101 desde Booking API")
         .withRequest({
           method: "GET",
@@ -262,7 +204,7 @@ test.describe("Contratos Consumidor-Proveedor: Booking API -> Inventory API", ()
         });
 
       pact
-        .given(stateReserve)
+        .given(CONTRACT_STATES.C4_RESERVE_AVAILABLE)
         .uponReceiving("una solicitud POST exitosa para reservar R101 en inventario")
         .withRequest({
           method: "POST",
@@ -298,20 +240,17 @@ test.describe("Contratos Consumidor-Proveedor: Booking API -> Inventory API", ()
           await booking.stop();
         }
       });
-
-      await verifyAgainstRealInventory(pactDir, [stateCheck, stateReserve]);
     }
   );
 
   test(
     "TC-CTR-C5-Contrato de respuesta de error del proveedor y estructura estable",
     {
-      tag: ["@TC-CTR-C5", "@booking", "@inventory", "@regression", "@negative", "@contract"]
+      tag: ["@TC-CTR-C5", "@booking", "@inventory", "@regression", "@negative", "@contract", "@consumer"]
     },
     async () => {
-      // 1. Verificación Consumidor + Proveedor real sobre el esquema estándar de error en POST /reserve
+      // 1. Contrato de esquema estándar de error en POST /rooms/:id/reserve (verificado luego por el proveedor real)
       const pactDirProvider = preparePactDir("tc-ctr-c5-provider-error-schema");
-      const stateError = "recurso R999 inexistente al solicitar reserva en inventario";
 
       const providerErrorPact = new PactV3({
         consumer: "BookingAPI",
@@ -321,7 +260,7 @@ test.describe("Contratos Consumidor-Proveedor: Booking API -> Inventory API", ()
       });
 
       providerErrorPact
-        .given(stateError)
+        .given(CONTRACT_STATES.C5_RESERVE_NOT_FOUND)
         .uponReceiving("una solicitud POST de reserva sobre recurso inexistente para validar esquema de error")
         .withRequest({
           method: "POST",
@@ -350,9 +289,7 @@ test.describe("Contratos Consumidor-Proveedor: Booking API -> Inventory API", ()
         });
       });
 
-      await verifyAgainstRealInventory(pactDirProvider, [stateError]);
-
-      // 2. Verificación del Consumidor (Booking API) ante un error interno 500 JSON del proveedor
+      // 2. Validación consumer-only de Booking API ante un error interno 500 JSON estable del proveedor
       const pactDirConsumer500 = preparePactDir("tc-ctr-c5-consumer-provider-500");
       const consumerResiliencePact = new PactV3({
         consumer: "BookingAPI",
@@ -362,7 +299,7 @@ test.describe("Contratos Consumidor-Proveedor: Booking API -> Inventory API", ()
       });
 
       consumerResiliencePact
-        .given("el proveedor experimenta un error interno controlado")
+        .given(CONTRACT_STATES.C5_INTERNAL_ERROR)
         .uponReceiving("una consulta de disponibilidad cuando el proveedor responde HTTP 500 con esquema estable")
         .withRequest({
           method: "GET",
@@ -399,52 +336,6 @@ test.describe("Contratos Consumidor-Proveedor: Booking API -> Inventory API", ()
           await booking.stop();
         }
       });
-    }
-  );
-
-  test(
-    "TC-CTR-C6-Detección de ruptura de contrato incompatible por el verificador Pact",
-    {
-      tag: ["@TC-CTR-C6", "@booking", "@inventory", "@negative", "@regression", "@contract"]
-    },
-    async () => {
-      const pactDir = preparePactDir("tc-ctr-c6-breaking-change-detection");
-      const stateName = "la habitación R101 existe y está disponible";
-
-      const incompatiblePact = new PactV3({
-        consumer: "BookingAPI",
-        provider: "InventoryAPI",
-        dir: pactDir,
-        logLevel: "error"
-      });
-
-      incompatiblePact
-        .given(stateName)
-        .uponReceiving("una expectativa incompatible que exige campos renombrados no provistos por Inventory API")
-        .withRequest({
-          method: "GET",
-          path: "/rooms/R101/availability"
-        })
-        .willRespondWith({
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-          body: {
-            habitacionId: like("R101"),
-            status: "AVAILABLE"
-          }
-        });
-
-      await incompatiblePact.executeTest(async mockServer => {
-        const res = await fetch(`${mockServer.url}/rooms/R101/availability`);
-        expect(res.status).toBe(200);
-        const body = await res.json();
-        expect(body).toEqual({
-          habitacionId: "R101",
-          status: "AVAILABLE"
-        });
-      });
-
-      await expect(verifyAgainstRealInventory(pactDir, [stateName])).rejects.toThrow();
     }
   );
 });

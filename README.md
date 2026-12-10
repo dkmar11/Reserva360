@@ -52,7 +52,10 @@ Aplicación web distribuida para consulta de disponibilidad hotelera y registro 
 ├── tests/
 │   ├── helpers/cluster.js                    # Aislamiento en puertos efímeros, spy, proxy Pact y proxy de fallos
 │   ├── integration/booking-inventory.integration.spec.js
-│   ├── contract/booking-inventory.contract.spec.js
+│   ├── contract/
+│   │   ├── pact-helpers.js                   # Estados Pact, resolución de archivos y Verifier reiniciable
+│   │   ├── consumer/booking.consumer.contract.spec.js  # Fase 1 (@consumer): genera pacts contra mock
+│   │   └── provider/inventory.provider.contract.spec.js # Fase 2 (@provider): verifica Inventory API real
 │   ├── ui/
 │   │   ├── pages/reserva360.page.js          # Page Object Model con locators accesibles
 │   │   └── reserva360.ui.spec.js
@@ -96,7 +99,7 @@ npm start
 * **Tags en un único lugar (`{ tag: [...] }`):**
   1. **ID único:** `@TC-INT-C1`..`@TC-INT-C8`, `@TC-CTR-C1`..`@TC-CTR-C6`, `@TC-E2E-C1`..`@TC-E2E-C5`
   2. **Servicio / dominio:** `@inventory`, `@booking`, `@gateway`
-  3. **Tipo / prioridad:** `@smoke`, `@regression`, `@critical`, `@negative`, `@resilience`, `@integration`, `@contract`, `@ui`
+  3. **Tipo / prioridad:** `@smoke`, `@regression`, `@critical`, `@negative`, `@resilience`, `@integration`, `@contract`, `@consumer`, `@provider`, `@ui`
 
 | Caso de prueba | Suite | Tag ID | Servicios | Tipo / Prioridad |
 | :--- | :---: | :---: | :--- | :--- |
@@ -128,12 +131,14 @@ npm start
 # Validar sintaxis JS de la aplicación y scripts
 npm run validate
 
-# Ejecutar todas las suites funcionales (19 casos: Integración + Contrato + UI)
+# Ejecutar todas las suites funcionales (24 ejecuciones: 8 Integración + 5 Consumer + 6 Provider + 5 UI)
 npm test
 
 # Ejecutar por nivel o enfoque
 npm run test:integration
 npm run test:contract
+npm run test:contract:consumer
+npm run test:contract:provider
 npm run test:ui
 npm run test:resilience
 

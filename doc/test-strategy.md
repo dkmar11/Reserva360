@@ -53,7 +53,7 @@
 | :--- | :---: | :--- | :--- |
 | **Validación estática** | 10 archivos | Sintaxis JS (`node --check`) de `src/*.js`, `public/app.js` y `scripts/*.js` mediante `npm run validate`. | Detecta errores de sintaxis tempranamente antes de levantar servicios o ejecutar suites. |
 | **Integración** | 8 (mín. 5) | `TC-INT-C1`..`C6` (reserva `201`, conflicto `409`, inexistente `404`, validación `400` con spy de 0 llamadas a inventario, caída `503`, concurrencia) + `TC-INT-C7` (recuperación tras `500`) y `TC-INT-C8` (degradación `503` y recuperación de Gateway). | Valida la colaboración real entre procesos y manejo controlado de fallos sin depender de la UI. |
-| **Contrato (Pact)** | 6 (mín. 5) | `TC-CTR-C1`..`C5` (disponibilidad `200`, `404`, conflicto `409`, reserva `200 HELD`, estructura estable de error incluyendo simulación consumer-side `500`) + `TC-CTR-C6` (detección de *breaking change*). | Previene incompatibilidades consumidor-proveedor antes de integrar o desplegar servicios por separado. |
+| **Contrato (Pact)** | 6 contratos (5 `@consumer` + 6 `@provider`) | Separados en `tests/contract/consumer/` (`TC-CTR-C1..C5` contra mock Pact sin `Inventory API`) y `tests/contract/provider/` (verificación `Verifier` contra `Inventory API` real sin `Booking API` + `TC-CTR-C6` de detección de *breaking change*). | Desacopla expectativas del consumidor y verificación del proveedor antes de integrar o desplegar servicios por separado. |
 | **UI / E2E** | 5 (mín. 5) | `TC-E2E-C1`..`C5` usando Page Object (`Reserva360Page`) y selectores accesibles: carga inicial, bloqueo de `R103`, confirmación de reserva + reset de formulario, validación HTML5 + backend, actualización visual de disponibilidad y listado. | Verifica la experiencia real en navegador Chromium, el proxy Gateway y la sincronización del DOM. |
 | **Rendimiento (k6)** | 4 escenarios | **Smoke** (1 VU, 1 min), **Load** (ramp-up a 20 VUs, 6 min), **Stress** (escalones hasta 50 VUs, 9 min) y **Spike** (pico a 40 VUs, 4 min). | Mide latencia (`p90`/`p95`), tasa de error técnico y throughput distinguiendo `201` de `409` funcional. |
 
@@ -76,7 +76,7 @@
 | :--- | :--- | :--- |
 | **1. ID único** | `@TC-INT-C1`..`@TC-INT-C8`, `@TC-CTR-C1`..`@TC-CTR-C6`, `@TC-E2E-C1`..`@TC-E2E-C5` | Ejecutar un caso específico de forma aislada desde el pipeline de QA o en local. |
 | **2. Servicio / dominio** | `@inventory`, `@booking`, `@gateway` | Agrupar, filtrar y reportar pruebas por servicio en el pipeline de despliegue. |
-| **3. Tipo / prioridad** | `@smoke`, `@regression`, `@critical`, `@negative`, `@resilience`, `@integration`, `@contract`, `@ui` | Seleccionar profundidad o enfoque de ejecución (smoke, regresión, resiliencia). |
+| **3. Tipo / prioridad** | `@smoke`, `@regression`, `@critical`, `@negative`, `@resilience`, `@integration`, `@contract`, `@consumer`, `@provider`, `@ui` | Seleccionar profundidad, rol de contrato (`@consumer` vs `@provider`) o enfoque de ejecución. |
 
 * **Ejemplo de definición y ejecución selectiva:**
   `test('TC-E2E-C3-Registro de reserva válida y mensaje de confirmación', { tag: ['@TC-E2E-C3', '@booking', '@gateway', '@smoke', '@critical', '@ui'] }, ...)`
@@ -90,7 +90,7 @@
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **REQ-01** Test Strategy | R1–R7 | Estrategia | Estrategia, riesgos, matriz y gates | `doc/test-strategy.md`, `qa-deliverables/01-strategy/test-strategy.md` | Documento aprobado con trazabilidad completa |
 | **REQ-02** Integración (≥5) | R1, R3, R6, R7 | Integración + Resiliencia | `@TC-INT-C1`..`@TC-INT-C8` | `tests/integration/booking-inventory.integration.spec.js` | 8/8 `PASS` en `npm run test:integration` y por ID |
-| **REQ-03** Contratos (≥5) | R2 | Contrato (Pact) | `@TC-CTR-C1`..`@TC-CTR-C6` | `tests/contract/booking-inventory.contract.spec.js`, `pacts/` | 6/6 `PASS` en `npm run test:contract` + pacts JSON |
+| **REQ-03** Contratos (≥5) | R2 | Contrato (Pact) | `@TC-CTR-C1`..`@TC-CTR-C6` (`@consumer` / `@provider`) | `tests/contract/consumer/`, `tests/contract/provider/`, `pacts/` | 11/11 `PASS` en `npm run test:contract` (`5` consumer + `6` provider) |
 | **REQ-04** UI / E2E (≥5) | R1, R6 | UI / E2E | `@TC-E2E-C1`..`@TC-E2E-C5` | `tests/ui/reserva360.ui.spec.js`, `tests/ui/pages/reserva360.page.js` | 5/5 `PASS` en `npm run test:ui` + trazas si falla |
 | **REQ-05** Rendimiento (4 escenarios) | R5 | Rendimiento | `smoke`, `load`, `stress`, `spike` | `tests/perf/k6/*.js`, `doc/performance-report.md` | Resúmenes `artifacts/k6/*-summary.{json,md}` y análisis |
 | **REQ-06** Pipeline CI/CD | R1–R5 | CI/CD | `qa-tests.yml`, `deploy.yml`, `reusable-*.yml` | `.github/workflows/*.yml`, `scripts/*.js` | Validación YAML/sintaxis + Quality Gates y summary |
@@ -128,7 +128,7 @@
 
 ### Criterios de entrada, salida, suspensión y reanudación
 * **Entrada:** dependencias instaladas (`npm ci` en Node `>=20`), `npm run validate` sin errores, servicios respondiendo `200 UP` en `/health` (cuando aplique) y datos iniciales restablecidos.
-* **Salida:** 100% de pruebas de integración (`8`), contrato (`6`) y UI (`5`) aprobadas en suite completa y verificables por ID individual; `smoke` de k6 ejecutado y dentro de umbrales; workflows CI/CD válidos sintácticamente; 0 defectos críticos de automatización abiertos y brechas de la app base documentadas.
+* **Salida:** 100% de pruebas de integración (`8`), contrato (`11`: `5` consumidor + `6` proveedor sobre 6 contratos) y UI (`5`) aprobadas en suite completa y verificables por ID individual; `smoke` de k6 ejecutado y dentro de umbrales; workflows CI/CD válidos sintácticamente; 0 defectos críticos de automatización abiertos y brechas de la app base documentadas.
 * **Suspensión:** fallo de `npm run validate`, fallo en arranque de servicios (`/health`), error de infraestructura en CI o defecto bloqueante en el flujo principal.
 * **Reanudación:** corrección del bloqueo verificada, restablecimiento limpio de estado en memoria y re-ejecución completa de la suite afectada.
 
@@ -162,7 +162,7 @@
 ## 8. Métricas, supuestos explícitos y preguntas abiertas (`OPEN QUESTIONS`)
 
 ### Métricas de calidad
-* **Tasa de aprobación (Pass Rate):** `100%` en suites funcionales (`8` integración + `6` contrato + `5` UI = `19` casos).
+* **Tasa de aprobación (Pass Rate):** `100%` en suites funcionales (`8` integración + `11` contrato [`5` consumer + `6` provider] + `5` UI = `24` ejecuciones).
 * **Estabilidad e independencia:** `0%` de fallos intermitentes en ejecución completa o aislada por `@TC-*`.
 * **Rendimiento (k6):** `http_req_duration` (`p90` y `p95` separados para `type:read` y `type:booking`), `http_req_failed` (errores técnicos excluyendo `409`), `http_reqs` y `checks`.
 
